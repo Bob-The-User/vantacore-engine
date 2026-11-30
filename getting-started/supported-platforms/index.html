@@ -694,6 +694,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../user-guide/paloalto-panos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Palo Alto PAN-OS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/ivanti-pulsesecure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ivanti Pulse Secure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/cisco-ftd-nxos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cisco FTD & NX-OS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../user-guide/chain-of-custody/" class="md-nav__link">
         
   
@@ -992,7 +1076,7 @@
 <h1 id="supported-platforms">Supported Platforms<a class="headerlink" href="#supported-platforms" title="Permanent link">&para;</a></h1>
 <p>VantaCore Engine supports a wide range of appliance operating environments and raw memory dump formats.</p>
 <h2 id="platform-support-matrix">Platform Support Matrix<a class="headerlink" href="#platform-support-matrix" title="Permanent link">&para;</a></h2>
-<p>The following table summarizes platform support in VantaCore Engine v0.1.0:</p>
+<p>The following table summarizes platform support in VantaCore Engine:</p>
 <table>
 <thead>
 <tr>
@@ -1001,7 +1085,7 @@
 <th>Extractors</th>
 <th>DKOM Detection</th>
 <th>Struct-Parse</th>
-<th>Status (v0.1.0)</th>
+<th>Status</th>
 </tr>
 </thead>
 <tbody>
@@ -1010,8 +1094,24 @@
 <td>x86_64 Translation Backend</td>
 <td><code>lina_process</code>, <code>conn_table</code>, <code>acl_rules</code>, <code>vpn_sessions</code>, <code>cli_history</code>, <code>snmp_config</code>, <code>running_config</code></td>
 <td>Supported via carving fallback</td>
-<td>ELF PT_NOTE + Text-pattern parsing</td>
-<td>Stable</td>
+<td>Version-tagged <code>conn_t</code>, <code>ace_t</code>, <code>vpn_session_t</code>, <code>lina_thread_t</code> (<code>8.x</code>, <code>9.12-9.16</code>, <code>9.17+</code>) + ELF <code>PT_NOTE</code> + text fallback</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Cisco FTD (Firepower)</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>cisco/ftd/snort_rules</code>, <code>cisco/ftd/ftd_sessions</code>, <code>linux/*</code>, <code>cisco/common/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>snort_rule_t</code>, <code>ftd_flow_t</code> + text fallback</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Cisco NX-OS</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>linux/*</code>, <code>cisco/common/cli_history</code>, <code>cisco/common/snmp_config</code></td>
+<td>Supported via slab carving</td>
+<td>Linux kernel structs + NX-OS CLI/SNMP extractors</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Cisco IOS Classic</strong></td>
@@ -1019,7 +1119,7 @@
 <td><code>ios_processes</code>, <code>routing_table</code>, <code>running_config</code>, <code>cli_history</code>, <code>snmp_config</code></td>
 <td>N/A (Flat Memory)</td>
 <td>Text-pattern &amp; Mempool Carving</td>
-<td>Stable</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Cisco IOS-XE</strong></td>
@@ -1027,31 +1127,31 @@
 <td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>cisco/ios/*</code>, <code>cisco/common/*</code></td>
 <td>Supported via slab carving</td>
 <td>Kernel structs + IOSd pattern parsing</td>
-<td>Stable</td>
-</tr>
-<tr>
-<td><strong>Generic Linux (ELF / DRAM)</strong></td>
-<td>x86_64 Translation Backend</td>
-<td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code></td>
-<td>Dual-Path (List-walk + Slab carve)</td>
-<td><code>task_struct</code>, <code>net_device</code>, <code>module</code></td>
-<td>Stable</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Palo Alto PAN-OS</strong></td>
 <td>x86_64 Translation Backend</td>
-<td><code>generic/keys</code>, <code>generic/strings</code>, <code>linux/process</code></td>
-<td>Supported</td>
-<td>Generic Linux + Pattern Parsing</td>
-<td>Experimental</td>
+<td><code>paloalto/sessions</code>, <code>paloalto/policies</code>, <code>paloalto/threat_logs</code>, <code>linux/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>session_t</code>, compiled policy rules, buffered threat logs + text fallback</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Ivanti Pulse Secure</strong></td>
 <td>x86_64 Translation Backend</td>
-<td><code>generic/keys</code>, <code>generic/strings</code>, <code>linux/process</code></td>
-<td>Supported</td>
-<td>Generic Linux + Pattern Parsing</td>
-<td>Experimental</td>
+<td><code>ivanti/pulse_sessions</code>, <code>linux/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>pulse_session_t</code> (with AES-256 key &amp; LDAP/RADIUS secret gating) + DSID fallback</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Generic Linux (ELF / DRAM)</strong></td>
+<td>x86_64 Translation Backend (PML4/PML5, KPTI, swap/<code>zram</code>/<code>zswap</code>)</td>
+<td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code></td>
+<td>Dual-Path (List-walk + Slab carve)</td>
+<td><code>task_struct</code>, <code>net_device</code>, <code>module</code> + swap/<code>zram</code>/<code>zswap</code> page resolution</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Generic Flat Memory</strong></td>
@@ -1059,14 +1159,14 @@
 <td><code>generic/keys</code>, <code>generic/strings</code></td>
 <td>N/A</td>
 <td>Heuristic entropy &amp; string scanning</td>
-<td>Stable</td>
+<td>Tier 1 (Stable)</td>
 </tr>
 </tbody>
 </table>
 <h2 id="support-tiers">Support Tiers<a class="headerlink" href="#support-tiers" title="Permanent link">&para;</a></h2>
 <ol>
-<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, specialized forensic extractors, and automated regression test coverage against binary fixtures (Cisco ASA, Cisco IOS, Cisco IOS-XE, Linux x86_64).</li>
-<li><strong>Tier 2 (Community / Experimental)</strong>: Detected via base signatures with standard Linux/generic extractor coverage (PAN-OS, Ivanti Connect Secure).</li>
+<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, version-tagged struct-walk extractors with 4-level graceful degradation, and automated regression test coverage against deterministic binary fixtures (Cisco ASA, Cisco FTD, Cisco NX-OS, Cisco IOS, Cisco IOS-XE, Palo Alto PAN-OS, Ivanti Pulse Secure, Linux x86_64).</li>
+<li><strong>Swap &amp; Compressed Swap Support</strong>: The x86_64 backend supports Linux swap file images (<code>--swap-path</code>) as well as in-memory <code>zram</code> (<code>lz4_block</code>, <code>lzo</code>/<code>liblzo2</code>, <code>zstd</code>) and <code>zswap</code> RB-tree compressed swap pages across both 4-level (PML4) and 5-level (PML5) paging.</li>
 </ol>
 
 
