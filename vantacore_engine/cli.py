@@ -87,6 +87,7 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     audit: ForensicAuditTrail | None = None
+    backend = None
     try:
         file_size = os.path.getsize(args.dump)
 
@@ -121,7 +122,13 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         arch_detector = ArchitectureDetector()
         fh.seek(0)
         force_pml5 = getattr(args, "force_pml5", False)
-        backend = arch_detector.detect(fh, file_size, force_pml5=force_pml5)
+        swap_path = getattr(args, "swap_path", None)
+        backend = arch_detector.detect(
+            fh,
+            file_size,
+            force_pml5=force_pml5,
+            swap_path=swap_path,
+        )
         arch_name = backend.get_architecture_name()
 
         output_dir = (
@@ -158,6 +165,8 @@ def _cmd_scan(args: argparse.Namespace) -> None:
             json.dump(result, out_f, indent=2)
 
     finally:
+        if backend is not None:
+            backend.close()
         if audit is not None:
             audit.close()
         fh.close()
@@ -368,6 +377,12 @@ def main() -> None:
         action="store_true",
         dest="force_pml5",
         help="Force 5-level PML5 paging (override heuristic detection)",
+    )
+    scan_parser.add_argument(
+        "--swap-path",
+        default=None,
+        dest="swap_path",
+        help="Optional path to a Linux swap image for swapped-out page resolution",
     )
     scan_parser.add_argument("--workers", type=int, default=None, help="Number of worker processes")
     scan_parser.add_argument("--timeout", type=int, default=3600, help="Scan timeout in seconds")

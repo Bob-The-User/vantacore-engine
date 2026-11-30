@@ -40,6 +40,13 @@ def test_e2e_linux_elf_extractor_flow(tmp_path: Path) -> None:
         assert "generic/keys" in res["scan_status"]["extractors_succeeded"]
         assert "high_entropy_regions" in res
 
+        # CF-03 & P3A-07: Verify and print hop metrics for non-ASA extractors
+        for rec in res["scan_status"]["extractors_succeeded"]:
+            print(f"Extractor {rec['name']}: hops_consumed={rec['hops_consumed']}, truncated={rec['truncated']}")
+            if rec["name"] in ("linux/process", "linux/network", "linux/modules", "generic/keys"):
+                assert rec["hops_consumed"] > 0
+                assert rec["truncated"] is False
+
 
 def test_e2e_platform_filter_enforced() -> None:
     """Verify ExtractorDAGExecutor filters out incompatible platform extractors."""

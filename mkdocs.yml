@@ -32,6 +32,9 @@ nav:
     - CLI Reference: user-guide/cli-reference.md
     - Dump Formats: user-guide/dump-formats.md
     - Appliance Forensics: user-guide/appliance-forensics.md
+    - Palo Alto PAN-OS: user-guide/paloalto-panos.md
+    - Ivanti Pulse Secure: user-guide/ivanti-pulsesecure.md
+    - Cisco FTD & NX-OS: user-guide/cisco-ftd-nxos.md
     - Chain of Custody: user-guide/chain-of-custody.md
   - Developer Guide:
     - Architecture Overview: developer-guide/architecture-overview.md

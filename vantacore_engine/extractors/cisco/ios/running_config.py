@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ class RunningConfigExtractor(BaseExtractor):
             Dictionary containing running_config details and confidence rating.
 
         """
+        self._hop_tracker = HopTracker()
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
@@ -118,20 +119,24 @@ class RunningConfigExtractor(BaseExtractor):
         found_sections: list[str] = []
         found_anchors: set[str] = set()
         seen_offsets: set[int] = set()
-        hops = 0
 
         while True:
             offset = dump_handle.tell()
             if offset >= total_size:
                 break
-            if hops >= _MAX_HOPS:
-                logger.warning("RunningConfigExtractor: hop cap reached. Returning partial results.")
+            if self._hop_tracker.hops_consumed >= _MAX_HOPS:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
+                logger.warning(
+                    "RunningConfigExtractor: 500K hop cap reached at 0x%x. Returning partial results.",
+                    self._hop_tracker.truncation_offset,
+                )
                 break
 
             chunk = dump_handle.read(_CHUNK_SIZE)
             if not chunk:
                 break
-            hops += 1
+            self._hop_tracker.hops_consumed += 1
 
             for anchor_bytes in _ANCHOR_SENTINELS:
                 pos = 0

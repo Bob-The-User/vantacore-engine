@@ -5,6 +5,8 @@ from pathlib import Path
 import struct
 import pytest
 from vantacore_engine.utils.decompression import (
+    DecompressionError,
+    LZOUnavailableError,
     decompress_lzo,
     decompress_lz4,
     decompress_zstd,
@@ -76,7 +78,7 @@ def test_compute_sha256(tmp_output_dir: Path) -> None:
 
 
 def test_decompression_utilities() -> None:
-    """Verify LZ4, ZSTD decompression and LZO stub error handling."""
+    """Verify LZ4, ZSTD, and LZO decompression and error handling."""
     raw = b"Hello VantaCore Forensics Memory Analysis"
     import lz4.frame
     import zstandard as zstd
@@ -88,5 +90,9 @@ def test_decompression_utilities() -> None:
     zstd_comp = cctx.compress(raw)
     assert decompress_zstd(zstd_comp) == raw
 
-    with pytest.raises(NotImplementedError, match="LZO decompression requires a ctypes binding"):
-        decompress_lzo(b"\x00" * 8)
+    try:
+        assert decompress_lzo(b"\x01ABCD\x11\x00\x00", max_output_size=4096) == b"ABCD"
+        with pytest.raises(DecompressionError):
+            decompress_lzo(b"\x00" * 8)
+    except LZOUnavailableError:
+        pytest.skip("System liblzo2 not available in environment")

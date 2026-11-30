@@ -10,9 +10,9 @@ FIXTURES_DIR = Path(__file__).parent.parent / "fixtures"
 
 
 def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
-    """Verify that exactly ten binary fixture files exist."""
+    """Verify that all seventeen binary fixture files exist."""
     bin_files = list(FIXTURES_DIR.glob("*.bin"))
-    assert len(bin_files) == 10, f"Found {len(bin_files)} .bin files, expected 10"
+    assert len(bin_files) == 17, f"Found {len(bin_files)} .bin files, expected 17"
 
     expected_files = {
         "mock_elf_core_x86_64.bin",
@@ -20,6 +20,13 @@ def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
         "mock_cisco_ios.bin",
         "mock_cisco_iosxe.bin",
         "mock_cisco_asa_lina.bin",
+        "mock_cisco_asa_lina_structs.bin",
+        "mock_cisco_ftd.bin",
+        "mock_cisco_nxos.bin",
+        "mock_paloalto_panos.bin",
+        "mock_ivanti_pulsesecure.bin",
+        "mock_linux_swap.bin",
+        "mock_zram_zswap_dram.bin",
         "mock_elf_msr_note.bin",
         "mock_pml4_dram.bin",
         "mock_pml5_dram.bin",
@@ -38,6 +45,13 @@ def test_fixture_files_nonempty(dump_path: Callable[[str], Path]) -> None:
         "mock_cisco_ios.bin",
         "mock_cisco_iosxe.bin",
         "mock_cisco_asa_lina.bin",
+        "mock_cisco_asa_lina_structs.bin",
+        "mock_cisco_ftd.bin",
+        "mock_cisco_nxos.bin",
+        "mock_paloalto_panos.bin",
+        "mock_ivanti_pulsesecure.bin",
+        "mock_linux_swap.bin",
+        "mock_zram_zswap_dram.bin",
         "mock_elf_msr_note.bin",
         "mock_pml4_dram.bin",
         "mock_pml5_dram.bin",

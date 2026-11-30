@@ -84,3 +84,7 @@ class TranslationBackend(ABC):
             Architecture name string (e.g., 'x86_64', 'arm64').
 
         """
+
+    def close(self) -> None:
+        """Release any open auxiliary handles (e.g., swap readers)."""
+        return None

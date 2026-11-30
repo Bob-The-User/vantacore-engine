@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import BinaryIO, Optional
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 from vantacore_engine.utils.format_filter import filter_record
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ class SNMPConfigExtractor(BaseExtractor):
             Dictionary containing snmp_community_strings list.
 
         """
+        self._hop_tracker = HopTracker()
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
@@ -131,15 +132,18 @@ class SNMPConfigExtractor(BaseExtractor):
                             "SNMP community string found at physical offset 0x%x. Handle with care.",
                             phys_off,
                         )
-                        findings.append(
-                            filter_record(
-                                {
-                                    "value": token if self._include_secrets else None,
-                                    "redacted": not self._include_secrets,
-                                    "physical_offset": phys_off,
-                                }
-                            )
+                        raw_rec = {
+                            "value": token if self._include_secrets else None,
+                            "redacted": not self._include_secrets,
+                            "physical_offset": phys_off,
+                        }
+                        clean_rec = filter_record(raw_rec)
+                        clean_rec["filtered"] = bool(
+                            self._include_secrets
+                            and raw_rec["value"] is not None
+                            and clean_rec["value"] is None
                         )
+                        findings.append(clean_rec)
                 pos = idx + len(_SNMP_PREFIX)
 
             # 2. Standalone public\x00 and private\x00 scan
@@ -158,15 +162,18 @@ class SNMPConfigExtractor(BaseExtractor):
                             "SNMP community string found at physical offset 0x%x. Handle with care.",
                             phys_off,
                         )
-                        findings.append(
-                            filter_record(
-                                {
-                                    "value": name_str if self._include_secrets else None,
-                                    "redacted": not self._include_secrets,
-                                    "physical_offset": phys_off,
-                                }
-                            )
+                        raw_rec = {
+                            "value": name_str if self._include_secrets else None,
+                            "redacted": not self._include_secrets,
+                            "physical_offset": phys_off,
+                        }
+                        clean_rec = filter_record(raw_rec)
+                        clean_rec["filtered"] = bool(
+                            self._include_secrets
+                            and raw_rec["value"] is not None
+                            and clean_rec["value"] is None
                         )
+                        findings.append(clean_rec)
                     pos = idx + len(standalone)
 
         return {"snmp_community_strings": findings}

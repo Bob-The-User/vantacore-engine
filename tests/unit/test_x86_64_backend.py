@@ -77,3 +77,49 @@ def test_x86_64_uninitialized_read_virtual_raises_page_fault() -> None:
     backend = X86_64TranslationBackend()
     with pytest.raises(PageFaultError):
         backend.read_virtual("GLOBAL_KERNEL", 0xFFFF888000001000, 8)
+
+
+def test_scan_page_offset_base_with_kpti_kernel_cr3() -> None:
+    """Verify CF-01: _scan_page_offset_base validates candidate via KPTI kernel CR3."""
+    size = 4 * 1024 * 1024
+    buf = bytearray(size)
+
+    # User CR3 at 0x2000 (IDT descriptor for KASLR detection)
+    struct.pack_into("<H", buf, 0x2000, 0x0FFF)
+    struct.pack_into("<Q", buf, 0x2002, 0xFFFF800000000000)
+
+    # KPTI Kernel CR3 at 0x3000 with entry 511 present
+    struct.pack_into("<Q", buf, 0x3000 + 511 * 8, 0x4000 | 1)
+
+    # MZ/PE kernel image header at 0x200000 -> _phys_base = 0x200000
+    struct.pack_into("<4s", buf, 0x200000, b"MZ\x00\x00")
+    struct.pack_into("<I", buf, 0x200000 + 0x3C, 0x80)
+    struct.pack_into("<4s", buf, 0x200000 + 0x80, b"PE\x00\x00")
+
+    # Map VA 0xFFFF880100200000 (i=1: 0xFFFF880000000000 + 0x40000000 + 0x200000) -> 0x200000
+    probe_va = 0xFFFF880100200000
+    pml4i = (probe_va >> 39) & 0x1FF
+    pdpti = (probe_va >> 30) & 0x1FF
+    pdi = (probe_va >> 21) & 0x1FF
+
+    struct.pack_into("<Q", buf, 0x3000 + pml4i * 8, 0x5000 | 1)
+    struct.pack_into("<Q", buf, 0x5000 + pdpti * 8, 0x6000 | 1)
+    struct.pack_into("<Q", buf, 0x6000 + pdi * 8, 0x200000 | 0x81)  # 2MB huge page
+
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(buf))
+    assert backend._kpti_enabled is True
+    assert backend._phys_base == 0x200000
+    assert backend._page_offset_base == 0xFFFF880100000000
+
+
+def test_huge_page_still_resolves() -> None:
+    """Verify 2MB huge-page PD entry resolves virtual address in x86_64 backend suite."""
+    backend = X86_64TranslationBackend()
+    buf = bytearray(4 * 1024 * 1024)
+    struct.pack_into("<Q", buf, 0x1000, 0x2000 | 1)
+    struct.pack_into("<Q", buf, 0x2000, 0x3000 | 1)
+    struct.pack_into("<Q", buf, 0x3000, 0x200000 | 0x81)
+
+    backend.initialize(io.BytesIO(buf))
+    assert backend._walk_pml4(0x1000, 0x40) == 0x200040

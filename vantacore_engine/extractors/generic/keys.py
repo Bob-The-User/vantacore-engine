@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +60,12 @@ class KeysExtractor(BaseExtractor):
             Dictionary containing list of high_entropy_regions.
 
         """
+        self._hop_tracker = HopTracker()
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
 
         results = []
-        hops = 0
         chunk_size = 4096
         window_size = 256
         stride = 256
@@ -74,7 +74,9 @@ class KeysExtractor(BaseExtractor):
             offset = dump_handle.tell()
             if offset >= total_size:
                 break
-            if hops >= self.MAX_HOPS:
+            if self._hop_tracker.hops_consumed >= self.MAX_HOPS:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
                 logger.warning(
                     "KeysExtractor: 500,000-hop cap reached at offset %d. Truncating scan.",
                     offset,
@@ -84,7 +86,7 @@ class KeysExtractor(BaseExtractor):
             chunk = dump_handle.read(chunk_size)
             if not chunk:
                 break
-            hops += 1
+            self._hop_tracker.hops_consumed += 1
 
             for win_offset in range(0, len(chunk) - window_size + 1, stride):
                 window = chunk[win_offset : win_offset + window_size]

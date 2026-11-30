@@ -4,6 +4,7 @@ import logging
 import struct
 from typing import BinaryIO, Optional
 
+from vantacore_engine.core.swap import CompressedSwapResolver, LinuxSwapReader
 from vantacore_engine.core.translation_base import (
     PageFaultError,
     TranslationBackend,
@@ -28,6 +29,8 @@ class X86_64TranslationBackend(TranslationBackend):
         self._kernel_cr3: int = 0
         self._detected_cr3_phys: int = 0
         self._kaslr_detected: bool = False
+        self._swap_reader: Optional[LinuxSwapReader] = None
+        self._compressed_swap: Optional[CompressedSwapResolver] = None
 
     def detect(self, dump_handle: BinaryIO) -> bool:
         """Detect if the memory dump is an x86_64 image.
@@ -67,6 +70,7 @@ class X86_64TranslationBackend(TranslationBackend):
             force_pml5: If True, force PML5 5-level paging.
 
         """
+        self.close()
         self._dump_handle = dump_handle
         dump_handle.seek(0, 2)
         self._file_size = dump_handle.tell()
@@ -75,9 +79,11 @@ class X86_64TranslationBackend(TranslationBackend):
 
         self._scan_kaslr_base()
         self._scan_phys_base()
-        self._scan_page_offset_base()
         self._detect_pml5(force_pml5)
         self._detect_kpti()
+        self._scan_page_offset_base()
+        self._swap_reader = LinuxSwapReader(swap_path) if swap_path else None
+        self._compressed_swap = CompressedSwapResolver(dump_handle, self._file_size)
 
         logger.info(
             "Initialized X86_64TranslationBackend (kernel_base: 0x%x, size: %d)",
@@ -173,6 +179,27 @@ class X86_64TranslationBackend(TranslationBackend):
             self._pml5_enabled = False
             logger.warning("PML4 4-level paging assumed (PML5 heuristic inconclusive)")
 
+    def _walk_pml5_with_pte(self, cr3: int, vaddr: int) -> tuple[Optional[int], int]:
+        """Perform 5-level PML5 walk returning ``(resolved_phys, raw_leaf_pte)``."""
+        if vaddr < 0 or vaddr >= (1 << 64):
+            return None, 0
+
+        top_byte = (vaddr >> 56) & 0xFF
+        if top_byte not in (0x00, 0xFF):
+            return None, 0
+
+        pml5i = (vaddr >> 48) & 0x1FF
+        cr3_masked = cr3 & 0xFFFFFFFFFFFFF000
+        entry = self._read_phys_u64(cr3_masked + pml5i * 8)
+        if not (entry & 1):
+            return None, 0
+
+        pml4_phys = entry & 0x000FFFFFFFFFF000
+        if pml4_phys >= self._file_size:
+            return None, 0
+
+        return self._walk_pml4_with_pte(pml4_phys, vaddr)
+
     def _walk_pml5(self, cr3: int, vaddr: int) -> Optional[int]:
         """Perform 5-level PML5 page table walk.
 
@@ -184,24 +211,8 @@ class X86_64TranslationBackend(TranslationBackend):
             Resolved physical address, or None if translation fails or unmapped.
 
         """
-        if vaddr < 0 or vaddr >= (1 << 64):
-            return None
-
-        top_byte = (vaddr >> 56) & 0xFF
-        if top_byte not in (0x00, 0xFF):
-            return None
-
-        pml5i = (vaddr >> 48) & 0x1FF
-        cr3_masked = cr3 & 0xFFFFFFFFFFFFF000
-        entry = self._read_phys_u64(cr3_masked + pml5i * 8)
-        if not (entry & 1):
-            return None
-
-        pml4_phys = entry & 0x000FFFFFFFFFF000
-        if pml4_phys >= self._file_size:
-            return None
-
-        return self._walk_pml4(pml4_phys, vaddr)
+        phys, _ = self._walk_pml5_with_pte(cr3, vaddr)
+        return phys
 
     def _scan_phys_base(self) -> None:
         """Scan physical base address via ELF NT_FILE note or kernel image header."""
@@ -294,19 +305,27 @@ class X86_64TranslationBackend(TranslationBackend):
         )
 
     def _scan_page_offset_base(self) -> None:
-        """Scan candidate page_offset_base addresses for direct mapping."""
+        """Scan candidate page_offset_base addresses via page-table validation."""
         if self._phys_base == 0:
             logger.warning("page_offset_base scan skipped: phys_base unknown")
             self._page_offset_base = 0xFFFF888000000000
             return
 
-        for i in range(14):
+        active_cr3 = (
+            self._kernel_cr3
+            if self._kpti_enabled and self._kernel_cr3
+            else self._detected_cr3_phys
+        )
+
+        for i in range(16):
             c = 0xFFFF880000000000 + (i * 0x40000000)
-            phys_page = c - self._phys_base
-            if phys_page < 0 or phys_page + 8 > self._file_size:
-                continue
-            val = self._read_phys_u64(phys_page)
-            if (val & (1 << 63)) and val != 0:
+            probe_va = c + self._phys_base
+            if self._pml5_enabled:
+                resolved = self._walk_pml5(active_cr3, probe_va)
+            else:
+                resolved = self._walk_pml4(active_cr3, probe_va)
+
+            if resolved == self._phys_base:
                 self._page_offset_base = c
                 logger.info("page_offset_base: 0x%x", self._page_offset_base)
                 return
@@ -342,17 +361,8 @@ class X86_64TranslationBackend(TranslationBackend):
         self._kpti_enabled = False
         logger.info("KPTI not detected")
 
-    def _walk_pml4(self, cr3: int, vaddr: int) -> Optional[int]:
-        """Perform iterative 4-level PML4 page table walk.
-
-        Args:
-            cr3: Control Register 3 value (page directory base address).
-            vaddr: Virtual address to translate.
-
-        Returns:
-            Resolved physical address, or None if translation fails or unmapped.
-
-        """
+    def _walk_pml4_with_pte(self, cr3: int, vaddr: int) -> tuple[Optional[int], int]:
+        """Perform 4-level PML4 walk returning ``(resolved_phys, raw_leaf_pte)``."""
         cr3_masked = cr3 & 0xFFFFFFFFFFFFF000
 
         pml4i = (vaddr >> 39) & 0x1FF
@@ -364,36 +374,67 @@ class X86_64TranslationBackend(TranslationBackend):
         # Level 1: PML4
         entry = self._read_phys_u64(cr3_masked + pml4i * 8)
         if not (entry & 1):
-            return None
+            return None, 0
         pdpt_phys = entry & 0x000FFFFFFFFFF000
 
         # Level 2: PDPT
         entry = self._read_phys_u64(pdpt_phys + pdpti * 8)
         if not (entry & 1):
-            return None
+            return None, 0
         pd_phys = entry & 0x000FFFFFFFFFF000
 
         # Level 3: PD
         entry = self._read_phys_u64(pd_phys + pdi * 8)
         if not (entry & 1):
-            return None
+            return None, 0
         if entry & (1 << 7):
             resolved = (entry & 0x000FFFFFFFE00000) + (vaddr & 0x1FFFFF)
             if resolved >= self._file_size:
-                return None
-            return resolved
+                return None, 0
+            return resolved, 0
         pt_phys = entry & 0x000FFFFFFFFFF000
 
-        # Level 4: PT
+        # Level 4: PT (leaf)
         entry = self._read_phys_u64(pt_phys + pti * 8)
         if not (entry & 1):
-            return None
+            return (None, entry) if entry != 0 else (None, 0)
         page_phys = entry & 0x000FFFFFFFFFF000
 
         resolved = page_phys + page_off
         if resolved >= self._file_size:
-            return None
-        return resolved
+            return None, 0
+        return resolved, 0
+
+    def _walk_pml4(self, cr3: int, vaddr: int) -> Optional[int]:
+        """Perform iterative 4-level PML4 page table walk.
+
+        Args:
+            cr3: Control Register 3 value (page directory base address).
+            vaddr: Virtual address to translate.
+
+        Returns:
+            Resolved physical address, or None if translation fails or unmapped.
+
+        """
+        phys, _ = self._walk_pml4_with_pte(cr3, vaddr)
+        return phys
+
+    def _resolve_leaf_pte(self, cr3: int, vaddr: int) -> tuple[Optional[int], int]:
+        """Walk PML5 or PML4 page tables and return ``(resolved_phys, raw_leaf_pte)``.
+
+        Args:
+            cr3: Control Register 3 value.
+            vaddr: Virtual address to resolve.
+
+        Returns:
+            ``(resolved_phys, 0)`` if present, ``(None, raw_pt_entry)`` when a
+            non-present Level-4 PT leaf entry is non-zero, or ``(None, 0)``
+            when an upper directory entry is non-present.
+
+        """
+        if self._pml5_enabled:
+            return self._walk_pml5_with_pte(cr3, vaddr)
+        return self._walk_pml4_with_pte(cr3, vaddr)
 
     def read_virtual(self, namespace_id: str, virtual_address: int, length: int) -> bytes:
         """Read virtual memory bytes across pages using PML4/PML5 page walking.
@@ -446,14 +487,24 @@ class X86_64TranslationBackend(TranslationBackend):
             page_off = curr_vaddr & 0xFFF
             chunk_len = min(bytes_left, 0x1000 - page_off)
 
-            # Check 2 — PML5 dispatch
-            if self._pml5_enabled:
-                phys = self._walk_pml5(cr3, curr_vaddr)
-            else:
-                phys = self._walk_pml4(cr3, curr_vaddr)
+            phys, raw_pte = self._resolve_leaf_pte(cr3, curr_vaddr)
 
             if phys is None:
-                result.extend(b"\x00" * chunk_len)
+                swap_bytes: Optional[bytes] = None
+                if raw_pte != 0:
+                    swp = LinuxSwapReader.decode_x86_64_swap_pte(raw_pte)
+                    if swp is not None:
+                        swp_type, swp_offset = swp
+                        if self._compressed_swap is not None:
+                            swap_bytes = self._compressed_swap.resolve_page(swp_type, swp_offset)
+                        if swap_bytes is None and self._swap_reader is not None:
+                            swap_bytes = self._swap_reader.read_swap_page(swp_type, swp_offset)
+
+                if swap_bytes is not None:
+                    resolved_pages += 1
+                    result.extend(swap_bytes[page_off : page_off + chunk_len])
+                else:
+                    result.extend(b"\x00" * chunk_len)
             else:
                 resolved_pages += 1
                 self._dump_handle.seek(phys)
@@ -471,6 +522,12 @@ class X86_64TranslationBackend(TranslationBackend):
             )
 
         return bytes(result)
+
+    def close(self) -> None:
+        """Close open swap reader resources if initialized."""
+        if self._swap_reader is not None:
+            self._swap_reader.close()
+            self._swap_reader = None
 
     def enumerate_processes(self) -> list[tuple[str, str, int]]:
         """Enumerate active processes found in memory image.

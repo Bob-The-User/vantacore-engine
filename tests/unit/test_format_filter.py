@@ -44,3 +44,13 @@ def test_original_not_mutated() -> None:
     result = filter_record(original)
     assert original["ip"] == "%s"
     assert result["ip"] is None
+
+
+def test_list_elements_filtered_without_mutating_input() -> None:
+    """Verify list[str] elements are filtered into a new list without mutating caller list."""
+    commands = ["show run", "%s", "<key>", "enable"]
+    original = {"commands": commands}
+    result = filter_record(original)
+    assert result["commands"] == ["show run", "enable"]
+    assert len(commands) == 4
+    assert result["commands"] is not commands

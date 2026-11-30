@@ -7,7 +7,7 @@ import struct
 from typing import BinaryIO
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,14 @@ class LinuxNetworkExtractor(BaseExtractor):
     """Extractor scanning memory for IPv4 socket structures and connections."""
 
     name = "linux/network"
-    compatible_platforms = ["linux", "cisco_iosxe"]
+    compatible_platforms = [
+        "linux",
+        "cisco_iosxe",
+        "cisco_ftd",
+        "cisco_nxos",
+        "paloalto_panos",
+        "ivanti_pulsesecure",
+    ]
     dependencies = ["linux/process"]
 
     def run(
@@ -73,27 +80,42 @@ class LinuxNetworkExtractor(BaseExtractor):
             Dictionary containing list of extracted connections.
 
         """
+        self._hop_tracker = HopTracker()
         connections = []
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
 
         chunk_size = 65536
-        hops = 0
         max_hops = 500_000
 
         while True:
             offset = dump_handle.tell()
-            if offset >= total_size or hops >= max_hops:
+            if offset >= total_size:
+                break
+            if self._hop_tracker.hops_consumed >= max_hops:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
+                logger.warning(
+                    "LinuxNetworkExtractor: 500K hop cap reached at 0x%x. Scan truncated.",
+                    self._hop_tracker.truncation_offset,
+                )
                 break
 
             chunk = dump_handle.read(chunk_size)
             if not chunk:
                 break
+            self._hop_tracker.hops_consumed += 1
 
             # Scan chunk at 4-byte alignment
             for win_off in range(0, len(chunk) - 0x4D0, 4):
-                if hops >= max_hops:
+                if self._hop_tracker.hops_consumed >= max_hops:
+                    self._hop_tracker.truncated = True
+                    self._hop_tracker.truncation_offset = offset + win_off
+                    logger.warning(
+                        "LinuxNetworkExtractor: 500K hop cap reached at 0x%x. Scan truncated.",
+                        self._hop_tracker.truncation_offset,
+                    )
                     break
 
                 src_ip_bytes = chunk[win_off + _INET_SOCK_SRC_IP : win_off + _INET_SOCK_SRC_IP + 4]
@@ -104,7 +126,7 @@ class LinuxNetworkExtractor(BaseExtractor):
                     dport = struct.unpack_from(">H", chunk, win_off + _INET_SOCK_DPORT)[0]
 
                     if 1 <= sport <= 65535 and 1 <= dport <= 65535:
-                        hops += 1
+                        self._hop_tracker.hops_consumed += 1
                         local_addr = _format_ipv4(src_ip_bytes)
                         remote_addr = _format_ipv4(dst_ip_bytes)
 

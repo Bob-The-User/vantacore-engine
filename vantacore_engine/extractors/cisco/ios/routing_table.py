@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import BinaryIO, Optional
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -111,26 +111,31 @@ class IOSRoutingTableExtractor(BaseExtractor):
             Dictionary containing routing_table list.
 
         """
+        self._hop_tracker = HopTracker()
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
 
         routes: list[dict] = []
         seen_prefixes: set[tuple[str, str]] = set()
-        hops = 0
 
         while True:
             offset = dump_handle.tell()
             if offset >= total_size:
                 break
-            if hops >= _MAX_HOPS:
-                logger.warning("IOSRoutingTableExtractor: hop cap reached. Returning partial results.")
+            if self._hop_tracker.hops_consumed >= _MAX_HOPS:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
+                logger.warning(
+                    "IOSRoutingTableExtractor: 500K hop cap reached at 0x%x. Returning partial results.",
+                    self._hop_tracker.truncation_offset,
+                )
                 break
 
             chunk = dump_handle.read(_CHUNK_SIZE)
             if not chunk:
                 break
-            hops += 1
+            self._hop_tracker.hops_consumed += 1
 
             # 1. Scan for show ip route style lines (protocol codes)
             for code_bytes, proto_name in _PROTOCOL_MAP.items():

@@ -19,7 +19,7 @@ Execute end-to-end memory dump analysis, including appliance detection, architec
 #### Synopsis
 
 ```bash
-vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--workers WORKERS] [--timeout TIMEOUT]
+vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--force-pml5] [--swap-path SWAP_PATH] [--workers WORKERS] [--timeout TIMEOUT]
 ```
 
 #### Options
@@ -29,7 +29,9 @@ vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--
 | `<dump>` | Positional | Required | Path to raw memory dump or ELF core file. |
 | `--output-dir` | Path | `./vantacore_output_<hash>` | Directory where extraction artifacts and audit logs will be written. |
 | `--json` | Flag | `False` | Output extraction results to stdout as formatted JSON. |
-| `--include-secrets` | Flag | `False` | Include sensitive credentials (cleartext SNMP communities, VPN PSKs) in output. |
+| `--include-secrets` | Flag | `False` | Include sensitive credentials (cleartext SNMP communities, VPN PSKs, Ivanti session keys/bind passwords) in output. |
+| `--force-pml5` | Flag | `False` | Force 5-level PML5 page-table walking (override automatic PML5 heuristic detection). |
+| `--swap-path` | Path | `None` | Optional path to a Linux swap image (`SWAPSPACE2`) for resolving swapped-out PTEs. |
 | `--workers` | Integer | CPU Count | Number of concurrent worker processes for memory scanning. |
 | `--timeout` | Integer | `3600` | Global scan timeout limit in seconds. |
 
@@ -38,6 +40,9 @@ vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--
 ```bash
 # Scan a Cisco ASA dump with secrets included and custom output directory
 vantacore scan /evidence/asa_core.bin --output-dir /cases/case001/evidence --include-secrets
+
+# Scan a Linux DRAM dump with an external swap partition image and forced PML5 paging
+vantacore scan /evidence/linux_dram.bin --swap-path /evidence/linux_swap.img --force-pml5
 ```
 
 ---

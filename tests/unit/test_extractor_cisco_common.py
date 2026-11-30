@@ -88,7 +88,7 @@ def test_snmp_config_public_found_no_secrets(tmp_path: Path) -> None:
 
 
 def test_snmp_config_public_found_include_secrets(tmp_path: Path) -> None:
-    """Verify SNMPConfigExtractor reveals plaintext when include_secrets is True."""
+    """Verify SNMPConfigExtractor reveals non-default secrets and flags filtered defaults."""
     ext = SNMPConfigExtractor(include_secrets=True)
     backend = FlatImageBackend()
     data = b"\x00" * 128 + b"snmp-server community corp_comm RO\x00" + b"\x00" * 128
@@ -99,3 +99,35 @@ def test_snmp_config_public_found_include_secrets(tmp_path: Path) -> None:
     entry = res["snmp_community_strings"][0]
     assert entry["redacted"] is False
     assert entry["value"] == "corp_comm"
+    assert entry["filtered"] is False
+
+
+def test_snmp_config_public_filtered_with_include_secrets(tmp_path: Path) -> None:
+    """Verify default 'public' string sets filtered=True even when include_secrets=True."""
+    ext = SNMPConfigExtractor(include_secrets=True)
+    backend = FlatImageBackend()
+    data = b"\x00" * 128 + b"snmp-server community public RO\x00" + b"\x00" * 128
+    fh = io.BytesIO(data)
+
+    res = ext.run(backend, fh, tmp_path)
+    assert len(res["snmp_community_strings"]) >= 1
+    entry = res["snmp_community_strings"][0]
+    assert entry["value"] is None
+    assert entry["redacted"] is False
+    assert entry["filtered"] is True
+
+
+def test_cli_history_filters_contaminated_commands_immutably(tmp_path: Path) -> None:
+    """Verify CLIHistoryExtractor strips format-contaminated tokens via filter_record."""
+    ext = CLIHistoryExtractor()
+    backend = FlatImageBackend()
+    data = b"\x00" * 64 + b"show run\x00%s\x00<key>\x00enable\x00" + b"\x00" * 256
+    fh = io.BytesIO(data)
+
+    res = ext.run(backend, fh, tmp_path)
+    assert len(res["cli_history"]) >= 1
+    cmds = res["cli_history"][0]["commands"]
+    assert "show run" in cmds
+    assert "enable" in cmds
+    assert "%s" not in cmds
+    assert "<key>" not in cmds

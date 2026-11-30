@@ -7,7 +7,7 @@ import struct
 from typing import BinaryIO, Optional
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,14 @@ class LinuxProcessExtractor(BaseExtractor):
     """Extractor for Linux processes via list walking and slab carving."""
 
     name = "linux/process"
-    compatible_platforms = ["linux", "cisco_iosxe"]
+    compatible_platforms = [
+        "linux",
+        "cisco_iosxe",
+        "cisco_ftd",
+        "cisco_nxos",
+        "paloalto_panos",
+        "ivanti_pulsesecure",
+    ]
     dependencies: list[str] = []
 
     def _read_task_struct(
@@ -167,9 +174,11 @@ class LinuxProcessExtractor(BaseExtractor):
             Dictionary containing processes and dkom_anomalies lists.
 
         """
+        self._hop_tracker = HopTracker()
         processes = []
         list_walk_pids = set()
         seen_pids = set()
+        max_hops = 500_000
 
         # Primary path: List walking
         init_task_va = self._find_init_task_va(backend)
@@ -180,15 +189,22 @@ class LinuxProcessExtractor(BaseExtractor):
         else:
             queue = deque([init_task_va])
             visited = set()
-            hops = 0
-            max_hops = 500_000
 
-            while queue and hops < max_hops:
+            while queue:
+                if self._hop_tracker.hops_consumed >= max_hops:
+                    self._hop_tracker.truncated = True
+                    self._hop_tracker.truncation_offset = queue[0]
+                    logger.warning(
+                        "LinuxProcessExtractor: 500K hop cap reached at 0x%x. List walk truncated.",
+                        self._hop_tracker.truncation_offset,
+                    )
+                    break
+
                 va = queue.popleft()
                 if va in visited or va == 0 or not _is_valid_kernel_va(va):
                     continue
                 visited.add(va)
-                hops += 1
+                self._hop_tracker.hops_consumed += 1
 
                 task_info = self._read_task_struct(backend, va)
                 if task_info:
@@ -218,10 +234,7 @@ class LinuxProcessExtractor(BaseExtractor):
                 except Exception:
                     pass
 
-            if hops >= max_hops:
-                logger.warning("LinuxProcessExtractor: traversal hop cap reached. List walk truncated.")
-
-        # Secondary path: Slab carving
+        # Secondary path: Slab carving (shares cumulative 500K hop budget)
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
@@ -229,17 +242,24 @@ class LinuxProcessExtractor(BaseExtractor):
         carve_results = []
         carve_pids = set()
         chunk_size = 65536
-        carve_hops = 0
 
         while True:
             offset = dump_handle.tell()
-            if offset >= total_size or carve_hops >= 500_000:
+            if offset >= total_size:
+                break
+            if self._hop_tracker.hops_consumed >= max_hops:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
+                logger.warning(
+                    "LinuxProcessExtractor: 500K hop cap reached at 0x%x. Slab carve truncated.",
+                    self._hop_tracker.truncation_offset,
+                )
                 break
 
             chunk = dump_handle.read(chunk_size)
             if not chunk:
                 break
-            carve_hops += 1
+            self._hop_tracker.hops_consumed += 1
 
             for align_off in range(0, len(chunk) - 0x700, 8):
                 if _TASK_COMM_OFFSET + 16 > len(chunk) - align_off:

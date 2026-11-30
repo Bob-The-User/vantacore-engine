@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from vantacore_engine.core.translation_base import TranslationBackend
-from vantacore_engine.extractors.base import BaseExtractor
+from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ class IOSProcessesExtractor(BaseExtractor):
             Dictionary containing ios_processes and mempool_regions lists.
 
         """
+        self._hop_tracker = HopTracker()
         dump_handle.seek(0, 2)
         total_size = dump_handle.tell()
         dump_handle.seek(0)
@@ -48,20 +49,24 @@ class IOSProcessesExtractor(BaseExtractor):
         mempool_regions: list[dict] = []
         seen_pids: set[int] = set()
         seen_mempool_offsets: set[int] = set()
-        hops = 0
 
         while True:
             offset = dump_handle.tell()
             if offset >= total_size:
                 break
-            if hops >= _MAX_HOPS:
-                logger.warning("IOSProcessesExtractor: hop cap reached. Returning partial results.")
+            if self._hop_tracker.hops_consumed >= _MAX_HOPS:
+                self._hop_tracker.truncated = True
+                self._hop_tracker.truncation_offset = offset
+                logger.warning(
+                    "IOSProcessesExtractor: 500K hop cap reached at 0x%x. Returning partial results.",
+                    self._hop_tracker.truncation_offset,
+                )
                 break
 
             chunk = dump_handle.read(_CHUNK_SIZE)
             if not chunk:
                 break
-            hops += 1
+            self._hop_tracker.hops_consumed += 1
 
             # 1. Scan for PID patterns
             for pat in _PID_PATTERNS:

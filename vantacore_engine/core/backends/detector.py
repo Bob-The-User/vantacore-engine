@@ -1,7 +1,7 @@
 """Architecture detector to auto-select and initialize translation backends."""
 
 import logging
-from typing import BinaryIO
+from typing import BinaryIO, Optional
 
 from vantacore_engine.core.backends.flat_image import FlatImageBackend
 from vantacore_engine.core.backends.x86_64 import X86_64TranslationBackend
@@ -18,6 +18,7 @@ class ArchitectureDetector:
         dump_handle: BinaryIO,
         file_size: int,
         force_pml5: bool = False,
+        swap_path: Optional[str] = None,
     ) -> TranslationBackend:
         """Detect memory image architecture and return an initialized translation backend.
 
@@ -25,6 +26,7 @@ class ArchitectureDetector:
             dump_handle: Open file-like handle to binary memory dump.
             file_size: Size of memory dump in bytes.
             force_pml5: If True, force PML5 5-level paging for x86_64.
+            swap_path: Optional path to a Linux swap image file.
 
         Returns:
             Initialized instance of TranslationBackend subclass.
@@ -41,9 +43,9 @@ class ArchitectureDetector:
             if backend.detect(dump_handle):
                 dump_handle.seek(0)
                 if backend_cls is X86_64TranslationBackend:
-                    backend.initialize(dump_handle, force_pml5=force_pml5)
+                    backend.initialize(dump_handle, swap_path=swap_path, force_pml5=force_pml5)
                 else:
-                    backend.initialize(dump_handle)
+                    backend.initialize(dump_handle, swap_path=swap_path)
                 logger.info("Architecture detected: %s", backend.get_architecture_name())
                 return backend
             dump_handle.seek(0)
