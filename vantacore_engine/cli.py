@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pkgutil
 import sys
+from typing import Any, Optional
 from rich.console import Console
 from rich.table import Table
 
@@ -18,16 +19,28 @@ from vantacore_engine.core.backends.appliances.generic_flat import GenericFlatDe
 from vantacore_engine.core.backends.appliances.registry import PlatformDetectorRegistry
 from vantacore_engine.core.backends.detector import ArchitectureDetector
 from vantacore_engine.core.entropy import EncryptedMemoryDetector
+from vantacore_engine.core.yara_scanner import (
+    SafeYaraScanner,
+    YaraCompileError,
+    YaraLimitError,
+    YaraResourceLimits,
+)
 from vantacore_engine.utils.validation import InputValidator
 import vantacore_engine.extractors as _extractors_pkg
 from vantacore_engine.extractors.base import BaseExtractor, ExtractorDAGExecutor
 
 
-def _discover_extractors(include_secrets: bool = False) -> list[BaseExtractor]:
+def _discover_extractors(
+    include_secrets: bool = False,
+    yara_rules: Optional[str] = None,
+    yara_timeout: int = 30,
+) -> list[BaseExtractor]:
     """Walk vantacore_engine.extractors package and instantiate all BaseExtractor subclasses.
 
     Args:
         include_secrets: Whether to configure extractors with secrets extraction enabled.
+        yara_rules: Optional path to YARA rule file or directory.
+        yara_timeout: Timeout in seconds for YARA scanning.
 
     Returns:
         List of instantiated BaseExtractor instances.
@@ -43,14 +56,21 @@ def _discover_extractors(include_secrets: bool = False) -> list[BaseExtractor]:
                     if (
                         issubclass(obj, BaseExtractor)
                         and obj is not BaseExtractor
+                        and obj.__module__ == mod.__name__
                         and hasattr(obj, "name")
                         and obj.name
                     ):
                         sig = inspect.signature(obj.__init__)
+                        kwargs: dict[str, Any] = {}
                         if "include_secrets" in sig.parameters:
-                            ext = obj(include_secrets=include_secrets)
-                        else:
-                            ext = obj()
+                            kwargs["include_secrets"] = include_secrets
+                        if "rules_path" in sig.parameters:
+                            if yara_rules is None:
+                                continue
+                            kwargs["rules_path"] = yara_rules
+                        if "timeout_seconds" in sig.parameters:
+                            kwargs["timeout_seconds"] = yara_timeout
+                        ext = obj(**kwargs)
                         extractors.append(ext)
             except Exception:
                 continue
@@ -85,6 +105,16 @@ def _cmd_scan(args: argparse.Namespace) -> None:
     except (FileNotFoundError, PermissionError, OSError) as err:
         print(f"Error opening dump file: {err}", file=sys.stderr)
         sys.exit(1)
+
+    yara_rules = getattr(args, "yara_rules", None)
+    yara_timeout = getattr(args, "yara_timeout", 30)
+    if yara_rules is not None:
+        try:
+            SafeYaraScanner(yara_rules, YaraResourceLimits(timeout_seconds=yara_timeout))
+        except (YaraCompileError, YaraLimitError) as err:
+            fh.close()
+            print(f"Error loading YARA rules: {err}", file=sys.stderr)
+            sys.exit(1)
 
     audit: ForensicAuditTrail | None = None
     backend = None
@@ -122,7 +152,7 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         arch_detector = ArchitectureDetector()
         fh.seek(0)
         force_pml5 = getattr(args, "force_pml5", False)
-        swap_path = getattr(args, "swap_path", None)
+        swap_path = getattr(args, "pagefile_path", None) or getattr(args, "swap_path", None)
         backend = arch_detector.detect(
             fh,
             file_size,
@@ -149,7 +179,11 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         )
 
         include_secrets = getattr(args, "include_secrets", False)
-        all_extractors = _discover_extractors(include_secrets=include_secrets)
+        all_extractors = _discover_extractors(
+            include_secrets=include_secrets,
+            yara_rules=yara_rules,
+            yara_timeout=yara_timeout,
+        )
         dag_executor = ExtractorDAGExecutor(all_extractors, platform_name)
 
         fh.seek(0)
@@ -212,6 +246,7 @@ def _cmd_detect(args: argparse.Namespace) -> None:
         print(f"Error opening dump file: {err}", file=sys.stderr)
         sys.exit(1)
 
+    backend = None
     try:
         file_size = os.path.getsize(args.dump)
         enc = EncryptedMemoryDetector().detect(fh, file_size)
@@ -234,13 +269,16 @@ def _cmd_detect(args: argparse.Namespace) -> None:
         arch_detector = ArchitectureDetector()
         fh.seek(0)
         backend = arch_detector.detect(fh, file_size)
+        arch_name = backend.get_architecture_name()
     finally:
+        if backend is not None:
+            backend.close()
         fh.close()
 
     result = {
         "platform_name": detector.platform_name(),
         "confidence": round(confidence, 3),
-        "translation_backend": backend.get_architecture_name(),
+        "translation_backend": arch_name,
         "extractor_paths": detector.get_compatible_extractor_paths(),
         "encrypted": enc["likely_encrypted"],
     }
@@ -279,6 +317,7 @@ def _cmd_verify(args: argparse.Namespace) -> None:
         print(f"Error opening dump file: {err}", file=sys.stderr)
         sys.exit(1)
 
+    backend = None
     try:
         file_size = os.path.getsize(args.dump)
 
@@ -320,6 +359,8 @@ def _cmd_verify(args: argparse.Namespace) -> None:
         arch_name = backend.get_architecture_name()
 
     finally:
+        if backend is not None:
+            backend.close()
         fh.close()
 
     result = {
@@ -383,6 +424,25 @@ def main() -> None:
         default=None,
         dest="swap_path",
         help="Optional path to a Linux swap image for swapped-out page resolution",
+    )
+    scan_parser.add_argument(
+        "--pagefile-path",
+        default=None,
+        dest="pagefile_path",
+        help="Optional path to a Windows pagefile.sys image for paged-out page resolution",
+    )
+    scan_parser.add_argument(
+        "--yara-rules",
+        default=None,
+        dest="yara_rules",
+        help="Optional path to YARA rule file or directory of .yar/.yara files",
+    )
+    scan_parser.add_argument(
+        "--yara-timeout",
+        type=int,
+        default=30,
+        dest="yara_timeout",
+        help="Timeout in seconds for YARA scanning (default: 30)",
     )
     scan_parser.add_argument("--workers", type=int, default=None, help="Number of worker processes")
     scan_parser.add_argument("--timeout", type=int, default=3600, help="Scan timeout in seconds")

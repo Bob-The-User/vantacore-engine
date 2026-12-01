@@ -20,8 +20,18 @@ _KERNEL_VA_MIN = 0xFFFF800000000000
 _KERNEL_VA_MAX = 0xFFFFFFFFFFFF0000
 
 
-def _is_valid_kernel_va(va: int) -> bool:
-    return _KERNEL_VA_MIN <= va <= _KERNEL_VA_MAX
+def _is_valid_kernel_va(va: int, min_va: int = _KERNEL_VA_MIN) -> bool:
+    return min_va <= va <= _KERNEL_VA_MAX
+
+
+def _resolve_kernel_va_min(backend: TranslationBackend) -> int:
+    try:
+        kbase = backend.get_kernel_base()
+        if isinstance(kbase, int) and kbase >= 0xFF00000000000000:
+            return min(_KERNEL_VA_MIN, kbase)
+    except Exception:
+        pass
+    return _KERNEL_VA_MIN
 
 
 def _clean_module_name(name_bytes: bytes) -> Optional[str]:
@@ -43,6 +53,7 @@ class LinuxModulesExtractor(BaseExtractor):
     name = "linux/modules"
     compatible_platforms = [
         "linux",
+        "arm64_linux",
         "cisco_iosxe",
         "cisco_ftd",
         "cisco_nxos",
@@ -86,11 +97,14 @@ class LinuxModulesExtractor(BaseExtractor):
             "va": va,
         }
 
-    def _find_head_module_va(self, backend: TranslationBackend) -> Optional[int]:
+    def _find_head_module_va(
+        self, backend: TranslationBackend, min_va: int = _KERNEL_VA_MIN
+    ) -> Optional[int]:
         """Search near kernel base for candidate module struct virtual address.
 
         Args:
             backend: TranslationBackend instance.
+            min_va: Minimum valid kernel virtual address.
 
         Returns:
             Virtual address integer if found, else None.
@@ -101,7 +115,7 @@ class LinuxModulesExtractor(BaseExtractor):
         except Exception:
             return None
 
-        if not kernel_base or not _is_valid_kernel_va(kernel_base):
+        if not kernel_base or not _is_valid_kernel_va(kernel_base, min_va):
             return None
 
         scan_start = kernel_base + 0x800000
@@ -139,8 +153,9 @@ class LinuxModulesExtractor(BaseExtractor):
         list_walk_names = set()
         seen_names = set()
         max_hops = 500_000
+        min_va = _resolve_kernel_va_min(backend)
 
-        head_va = self._find_head_module_va(backend)
+        head_va = self._find_head_module_va(backend, min_va)
         if head_va is not None:
             queue = deque([head_va])
             visited = set()
@@ -156,7 +171,7 @@ class LinuxModulesExtractor(BaseExtractor):
                     break
 
                 va = queue.popleft()
-                if va in visited or va == 0 or not _is_valid_kernel_va(va):
+                if va in visited or va == 0 or not _is_valid_kernel_va(va, min_va):
                     continue
                 visited.add(va)
                 self._hop_tracker.hops_consumed += 1
@@ -179,9 +194,9 @@ class LinuxModulesExtractor(BaseExtractor):
                 try:
                     next_ptr_bytes = backend.read_virtual("GLOBAL_KERNEL", va + _MODULE_LIST_NEXT, 8)
                     next_ptr = struct.unpack_from("<Q", next_ptr_bytes)[0]
-                    if _is_valid_kernel_va(next_ptr):
+                    if _is_valid_kernel_va(next_ptr, min_va):
                         next_mod_va = next_ptr - _MODULE_LIST_NEXT
-                        if _is_valid_kernel_va(next_mod_va):
+                        if _is_valid_kernel_va(next_mod_va, min_va):
                             queue.append(next_mod_va)
                 except Exception:
                     pass
@@ -221,7 +236,7 @@ class LinuxModulesExtractor(BaseExtractor):
                 base_ptr = struct.unpack_from("<Q", chunk, align_off + _MODULE_CORE_LAYOUT_BASE)[0]
                 size = struct.unpack_from("<I", chunk, align_off + _MODULE_CORE_LAYOUT_SIZE)[0]
 
-                if _is_valid_kernel_va(base_ptr) and 4096 <= size <= 256 * 1024 * 1024:
+                if _is_valid_kernel_va(base_ptr, min_va) and 4096 <= size <= 256 * 1024 * 1024:
                     phys_off = offset + align_off
                     carve_results.append(
                         {

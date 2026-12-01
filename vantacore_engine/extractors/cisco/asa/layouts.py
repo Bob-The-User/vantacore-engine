@@ -347,8 +347,12 @@ class ELFVAMapper:
 
         try:
             elf = ELFFile(dump_handle)
+            inspected = 0
             collected = 0
             for seg in elf.iter_segments():
+                if inspected >= MAX_PT_LOAD_SEGMENTS:
+                    break
+                inspected += 1
                 if seg["p_type"] != "PT_LOAD" and seg.header.get("p_type") != 1:
                     continue
                 if collected >= MAX_PT_LOAD_SEGMENTS:

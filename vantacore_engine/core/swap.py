@@ -116,6 +116,48 @@ class LinuxSwapReader:
             return None
         return (swp_type, swp_offset)
 
+    @staticmethod
+    def decode_x86_64_swap_pte_candidates(pte: int) -> list[tuple[int, int]]:
+        """Decode uninverted and L1TF-inverted x86_64 swap PTE candidates.
+
+        Args:
+            pte: Raw 64-bit non-present page table entry value.
+
+        Returns:
+            Ordered list of unique ``(swp_type, swp_offset)`` candidates with
+            ``swp_offset > 0``, starting with the uninverted PTE encoding
+            followed by L1TF-inverted candidates across physical address widths.
+
+        """
+        if pte <= 0 or (pte & 1) == 1:
+            return []
+
+        candidates: list[tuple[int, int]] = []
+        seen: set[tuple[int, int]] = set()
+
+        def _add(swp_type: int, swp_offset: int) -> None:
+            if swp_offset > 0:
+                pair = (swp_type, swp_offset)
+                if pair not in seen:
+                    seen.add(pair)
+                    candidates.append(pair)
+
+        uninv_type = (pte >> 1) & 0x1F
+        uninv_offset = (pte >> 6) & 0x3FFFFFFFFFFFF
+        _add(uninv_type, uninv_offset)
+
+        for phys_bits in (46, 39, 48, 52):
+            inv = (~pte) & ((1 << phys_bits) - 1)
+            swp_type_a = (inv >> 1) & 0x1F
+            swp_off_a = (inv >> 6) & ((1 << (phys_bits - 6)) - 1)
+            _add(swp_type_a, swp_off_a)
+
+            swp_type_b = ((~pte) >> 59) & 0x1F
+            swp_off_b = inv >> 9
+            _add(swp_type_b, swp_off_b)
+
+        return candidates
+
     def read_swap_page(self, swp_type: int, swp_offset: int) -> Optional[bytes]:
         """Read a 4 KB page from the swap file at ``swp_offset``.
 

@@ -10,9 +10,9 @@ FIXTURES_DIR = Path(__file__).parent.parent / "fixtures"
 
 
 def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
-    """Verify that all seventeen binary fixture files exist."""
+    """Verify that all twenty-four binary fixture files exist."""
     bin_files = list(FIXTURES_DIR.glob("*.bin"))
-    assert len(bin_files) == 17, f"Found {len(bin_files)} .bin files, expected 17"
+    assert len(bin_files) == 24, f"Found {len(bin_files)} .bin files, expected 24"
 
     expected_files = {
         "mock_elf_core_x86_64.bin",
@@ -32,6 +32,13 @@ def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
         "mock_pml5_dram.bin",
         "mock_kpti_dram.bin",
         "mock_elf_nt_file.bin",
+        "mock_elf_core_arm64.bin",
+        "mock_arm64_dram.bin",
+        "mock_windows_pagefile.bin",
+        "mock_windows_x64.bin",
+        "mock_windows_crashdump.bin",
+        "mock_hypervisor_ept.bin",
+        "mock_hypervisor_npt.bin",
     }
     actual_names = {f.name for f in bin_files}
     assert actual_names == expected_files
@@ -57,6 +64,13 @@ def test_fixture_files_nonempty(dump_path: Callable[[str], Path]) -> None:
         "mock_pml5_dram.bin",
         "mock_kpti_dram.bin",
         "mock_elf_nt_file.bin",
+        "mock_elf_core_arm64.bin",
+        "mock_arm64_dram.bin",
+        "mock_windows_pagefile.bin",
+        "mock_windows_x64.bin",
+        "mock_windows_crashdump.bin",
+        "mock_hypervisor_ept.bin",
+        "mock_hypervisor_npt.bin",
     ]:
         path = dump_path(filename)
         assert path.exists()
@@ -150,6 +164,13 @@ def test_fixture_generator_is_deterministic() -> None:
         "mock_cisco_ios.bin",
         "mock_cisco_iosxe.bin",
         "mock_cisco_asa_lina.bin",
+        "mock_elf_core_arm64.bin",
+        "mock_arm64_dram.bin",
+        "mock_windows_pagefile.bin",
+        "mock_windows_x64.bin",
+        "mock_windows_crashdump.bin",
+        "mock_hypervisor_ept.bin",
+        "mock_hypervisor_npt.bin",
     ]
 
     # Helper function to compute hashes

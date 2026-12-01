@@ -3,7 +3,10 @@
 import logging
 from typing import BinaryIO, Optional
 
+from vantacore_engine.core.backends.arm64 import ARM64TranslationBackend
 from vantacore_engine.core.backends.flat_image import FlatImageBackend
+from vantacore_engine.core.backends.hypervisor import HypervisorTranslationBackend
+from vantacore_engine.core.backends.windows import WindowsTranslationBackend
 from vantacore_engine.core.backends.x86_64 import X86_64TranslationBackend
 from vantacore_engine.core.translation_base import TranslationBackend, TranslationError
 
@@ -35,14 +38,20 @@ class ArchitectureDetector:
             TranslationError: If no translation backend matches the memory dump.
 
         """
-        backends = [X86_64TranslationBackend, FlatImageBackend]
+        backends = [
+            HypervisorTranslationBackend,
+            ARM64TranslationBackend,
+            WindowsTranslationBackend,
+            X86_64TranslationBackend,
+            FlatImageBackend,
+        ]
 
         for backend_cls in backends:
             dump_handle.seek(0)
             backend = backend_cls()
             if backend.detect(dump_handle):
                 dump_handle.seek(0)
-                if backend_cls is X86_64TranslationBackend:
+                if backend_cls in (X86_64TranslationBackend, HypervisorTranslationBackend):
                     backend.initialize(dump_handle, swap_path=swap_path, force_pml5=force_pml5)
                 else:
                     backend.initialize(dump_handle, swap_path=swap_path)

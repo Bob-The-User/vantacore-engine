@@ -23,6 +23,8 @@ class X86_64TranslationBackend(TranslationBackend):
         self._file_size: int = 0
         self._kernel_base: int = 0xFFFF800000000000
         self._page_offset_base: int = 0xFFFF888000000000
+        self._vmalloc_base: int = 0xFFFFC90000000000
+        self._vmemmap_base: int = 0xFFFFEA0000000000
         self._pml5_enabled: bool = False
         self._phys_base: int = 0
         self._kpti_enabled: bool = False
@@ -81,7 +83,7 @@ class X86_64TranslationBackend(TranslationBackend):
         self._scan_phys_base()
         self._detect_pml5(force_pml5)
         self._detect_kpti()
-        self._scan_page_offset_base()
+        self._extract_randomize_memory_bases()
         self._swap_reader = LinuxSwapReader(swap_path) if swap_path else None
         self._compressed_swap = CompressedSwapResolver(dump_handle, self._file_size)
 
@@ -306,9 +308,10 @@ class X86_64TranslationBackend(TranslationBackend):
 
     def _scan_page_offset_base(self) -> None:
         """Scan candidate page_offset_base addresses via page-table validation."""
+        default_base = 0xFF11000000000000 if self._pml5_enabled else 0xFFFF888000000000
         if self._phys_base == 0:
             logger.warning("page_offset_base scan skipped: phys_base unknown")
-            self._page_offset_base = 0xFFFF888000000000
+            self._page_offset_base = default_base
             return
 
         active_cr3 = (
@@ -317,8 +320,13 @@ class X86_64TranslationBackend(TranslationBackend):
             else self._detected_cr3_phys
         )
 
-        for i in range(16):
-            c = 0xFFFF880000000000 + (i * 0x40000000)
+        candidates = (
+            [0xFF10000000000000 + i * 0x0001000000000000 for i in range(16)]
+            if self._pml5_enabled
+            else [0xFFFF880000000000 + i * 0x40000000 for i in range(16)]
+        )
+
+        for c in candidates:
             probe_va = c + self._phys_base
             if self._pml5_enabled:
                 resolved = self._walk_pml5(active_cr3, probe_va)
@@ -330,10 +338,162 @@ class X86_64TranslationBackend(TranslationBackend):
                 logger.info("page_offset_base: 0x%x", self._page_offset_base)
                 return
 
-        self._page_offset_base = 0xFFFF888000000000
+        self._page_offset_base = default_base
         logger.warning(
-            "page_offset_base could not be determined; using default 0xffff888000000000"
+            "page_offset_base could not be determined; using default 0x%x",
+            default_base,
         )
+
+    @staticmethod
+    def _parse_vmcoreinfo_int(raw_val: str) -> Optional[int]:
+        """Parse a numeric VMCOREINFO value (hex with/without 0x or decimal)."""
+        token = raw_val.strip()
+        if not token:
+            return None
+        try:
+            return int(token, 0)
+        except ValueError:
+            try:
+                return int(token, 16)
+            except ValueError:
+                return None
+
+    def _extract_randomize_memory_bases(self) -> None:
+        """Extract CONFIG_RANDOMIZE_MEMORY bases from VMCOREINFO or page-table probes."""
+        self._page_offset_base = (
+            0xFF11000000000000 if self._pml5_enabled else 0xFFFF888000000000
+        )
+        self._vmalloc_base = (
+            0xFFA0000000000000 if self._pml5_enabled else 0xFFFFC90000000000
+        )
+        self._vmemmap_base = (
+            0xFFD4000000000000 if self._pml5_enabled else 0xFFFFEA0000000000
+        )
+
+        parsed_fields: set[str] = set()
+        min_kernel_va = 0xFF00000000000000 if self._pml5_enabled else 0xFFFF800000000000
+
+        if self._dump_handle is not None:
+            scan_limit = min(4 * 1024 * 1024, self._file_size)
+            self._dump_handle.seek(0)
+            header_buf = self._dump_handle.read(scan_limit)
+            self._dump_handle.seek(0)
+
+            pos = 0
+            while pos < len(header_buf) - 16:
+                idx = header_buf.find(b"VMCOREINFO\x00", pos)
+                if idx == -1:
+                    break
+                if idx >= 12 and idx % 4 == 0:
+                    namesz, descsz, _note_type = struct.unpack_from("<III", header_buf, idx - 12)
+                    desc_start = idx + 12
+                    if (
+                        namesz == 11
+                        and 0 < descsz <= 65536
+                        and desc_start + descsz <= len(header_buf)
+                    ):
+                        desc_text = header_buf[desc_start : desc_start + descsz].decode(
+                            "latin-1", errors="ignore"
+                        )
+                        for line in desc_text.splitlines():
+                            if "=" not in line:
+                                continue
+                            key, raw_val = line.split("=", 1)
+                            key = key.strip()
+                            val = self._parse_vmcoreinfo_int(raw_val)
+                            if val is None:
+                                continue
+                            if key == "NUMBER(phys_base)" and 0 < val <= 4 * 1024**3:
+                                self._phys_base = val
+                                parsed_fields.add("phys_base")
+                            elif (
+                                key == "NUMBER(page_offset_base)"
+                                and (val & 0xFFF) == 0
+                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                            ):
+                                self._page_offset_base = val
+                                parsed_fields.add("page_offset_base")
+                            elif (
+                                key == "NUMBER(vmalloc_base)"
+                                and (val & 0xFFF) == 0
+                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                            ):
+                                self._vmalloc_base = val
+                                parsed_fields.add("vmalloc_base")
+                            elif (
+                                key == "NUMBER(vmemmap_base)"
+                                and (val & 0xFFF) == 0
+                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                            ):
+                                self._vmemmap_base = val
+                                parsed_fields.add("vmemmap_base")
+                        break
+                pos = idx + 4
+
+        if "page_offset_base" not in parsed_fields:
+            self._scan_page_offset_base()
+
+        active_cr3 = (
+            self._kernel_cr3
+            if self._kpti_enabled and self._kernel_cr3
+            else self._detected_cr3_phys
+        )
+        cr3_masked = active_cr3 & 0xFFFFFFFFFFFFF000
+
+        if "vmalloc_base" not in parsed_fields:
+            vmalloc_indices = range(320, 384) if self._pml5_enabled else range(402, 450)
+            found_vmalloc = False
+            for idx in vmalloc_indices:
+                entry = self._read_phys_u64(cr3_masked + idx * 8)
+                if (entry & 1) and (entry & 0x000FFFFFFFFFF000) < self._file_size:
+                    self._vmalloc_base = (
+                        (0xFF00000000000000 | (idx << 48))
+                        if self._pml5_enabled
+                        else (0xFFFF000000000000 | (idx << 39))
+                    )
+                    found_vmalloc = True
+                    break
+            if not found_vmalloc:
+                logger.warning(
+                    "vmalloc_base could not be determined; using default 0x%x",
+                    self._vmalloc_base,
+                )
+
+        if "vmemmap_base" not in parsed_fields:
+            vmemmap_indices = range(426, 448) if self._pml5_enabled else range(468, 476)
+            found_vmemmap = False
+            for idx in vmemmap_indices:
+                entry = self._read_phys_u64(cr3_masked + idx * 8)
+                if (entry & 1) and (entry & 0x000FFFFFFFFFF000) < self._file_size:
+                    self._vmemmap_base = (
+                        (0xFF00000000000000 | (idx << 48))
+                        if self._pml5_enabled
+                        else (0xFFFF000000000000 | (idx << 39))
+                    )
+                    found_vmemmap = True
+                    break
+            if not found_vmemmap:
+                logger.warning(
+                    "vmemmap_base could not be determined; using default 0x%x",
+                    self._vmemmap_base,
+                )
+
+    def get_memory_layout(self) -> dict[str, int | bool]:
+        """Return resolved virtual and physical memory layout parameters.
+
+        Returns:
+            Dictionary containing ``page_offset_base``, ``vmalloc_base``,
+            ``vmemmap_base``, ``phys_base``, ``pml5_enabled``, and ``kpti_enabled``.
+
+        """
+        return {
+            "page_offset_base": self._page_offset_base,
+            "vmalloc_base": self._vmalloc_base,
+            "vmemmap_base": self._vmemmap_base,
+            "phys_base": self._phys_base,
+            "pml5_enabled": self._pml5_enabled,
+            "kpti_enabled": self._kpti_enabled,
+        }
 
     def _detect_kpti(self) -> None:
         """Detect KPTI dual-PGD configuration."""
@@ -492,13 +652,17 @@ class X86_64TranslationBackend(TranslationBackend):
             if phys is None:
                 swap_bytes: Optional[bytes] = None
                 if raw_pte != 0:
-                    swp = LinuxSwapReader.decode_x86_64_swap_pte(raw_pte)
-                    if swp is not None:
-                        swp_type, swp_offset = swp
+                    for swp_type, swp_offset in LinuxSwapReader.decode_x86_64_swap_pte_candidates(
+                        raw_pte
+                    ):
+                        candidate: Optional[bytes] = None
                         if self._compressed_swap is not None:
-                            swap_bytes = self._compressed_swap.resolve_page(swp_type, swp_offset)
-                        if swap_bytes is None and self._swap_reader is not None:
-                            swap_bytes = self._swap_reader.read_swap_page(swp_type, swp_offset)
+                            candidate = self._compressed_swap.resolve_page(swp_type, swp_offset)
+                        if candidate is None and self._swap_reader is not None:
+                            candidate = self._swap_reader.read_swap_page(swp_type, swp_offset)
+                        if candidate is not None and len(candidate) == 4096:
+                            swap_bytes = candidate
+                            break
 
                 if swap_bytes is not None:
                     resolved_pages += 1

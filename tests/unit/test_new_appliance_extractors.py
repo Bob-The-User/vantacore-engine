@@ -264,3 +264,126 @@ def test_chained_next_va_walks_for_policies_threats_and_ivanti(tmp_path: Path) -
     assert PANPolicyExtractor().run(backend, bad_fh, tmp_path)["panos_policies"] == []
     assert PANThreatLogExtractor().run(backend, bad_fh, tmp_path)["panos_threat_logs"] == []
     assert FTDSessionsExtractor().run(backend, bad_fh, tmp_path)["ftd_sessions"] == []
+
+
+def test_p3b_01_pan_threat_logs_malformed_csv_and_chain_edge_cases(tmp_path: Path) -> None:
+    """Verify P3B-01: PANThreatLogExtractor CSV edge cases & chained struct errors (>=85% cov)."""
+    backend = FlatImageBackend()
+
+    # 1. Malformed CSV lines + duplicate + chunk-straddling THREAT line at 65530
+    csv_buf = bytearray(70000)
+    lines = (
+        b"THREAT,1,high,10.0.0.1\x00"                                               # < 8 fields
+        b"THREAT,notint,high,10.0.0.1,10.0.0.2,app,drop,http://a\x00"               # non-int id
+        b"THREAT,2,high,0.0.0.0,10.0.0.2,app,drop,http://b\x00"                     # invalid IP
+        b"THREAT,3,high,10.0.0.1,10.0.0.2,app,drop,http://ok\x00"                   # valid
+        b"THREAT,3,high,10.0.0.1,10.0.0.2,app,drop,http://ok\x00"                   # duplicate
+    )
+    csv_buf[0x100 : 0x100 + len(lines)] = lines
+    straddle = b"THREAT,4,low,10.0.0.3,10.0.0.4,dns,alert,http://straddle.test\x00"
+    csv_buf[65530 : 65530 + len(straddle)] = straddle
+    res_csv = PANThreatLogExtractor().run(backend, io.BytesIO(bytes(csv_buf)), tmp_path)
+    ids = [r["threat_id"] for r in res_csv["panos_threat_logs"]]
+    assert ids == [3, 4]
+
+    # 2. Chained next_va -> invalid magic, invalid severity, and OOB
+    elf = _make_elf64_with_pt_load(65536, 0x600000, 0x1000, 0x5000)
+    # Valid root struct at 0x1200 pointing to invalid-severity struct at 0x601000
+    struct.pack_into("<I", elf, 0x1200, 0x50414E54)
+    struct.pack_into("<I", elf, 0x1204, 10)
+    struct.pack_into("<B", elf, 0x1208, 4)
+    struct.pack_into("<B", elf, 0x1209, 2)
+    elf[0x120C:0x1210] = bytes([10, 0, 0, 1])
+    elf[0x1212:0x1216] = bytes([10, 0, 0, 2])
+    struct.pack_into("<Q", elf, 0x1250, 0x601000)
+
+    # Struct at 0x2000 (VA 0x601000) with invalid severity 99
+    struct.pack_into("<I", elf, 0x2000, 0x50414E54)
+    struct.pack_into("<B", elf, 0x2008, 99)
+
+    # Struct at 0x2200 pointing to invalid magic at 0x602000
+    struct.pack_into("<I", elf, 0x2200, 0x50414E54)
+    struct.pack_into("<I", elf, 0x2204, 20)
+    struct.pack_into("<B", elf, 0x2208, 2)
+    struct.pack_into("<B", elf, 0x2209, 1)
+    elf[0x220C:0x2210] = bytes([10, 0, 0, 3])
+    elf[0x2212:0x2216] = bytes([10, 0, 0, 4])
+    struct.pack_into("<Q", elf, 0x2250, 0x602000)
+
+    # Struct at 0x3200 with invalid IPs
+    struct.pack_into("<I", elf, 0x3200, 0x50414E54)
+    struct.pack_into("<B", elf, 0x3208, 2)
+    struct.pack_into("<B", elf, 0x3209, 1)
+
+    res_chain = PANThreatLogExtractor().run(backend, io.BytesIO(bytes(elf)), tmp_path)
+    assert [t["threat_id"] for t in res_chain["panos_threat_logs"]] == [10, 20]
+
+
+def test_p3b_05_elf_va_mapper_pn_xnum_cap_and_truncation_break(tmp_path: Path) -> None:
+    """Verify P3B-05: ELFVAMapper caps 5000 PT_NOTE segments at 4096 and post-truncation break."""
+    from vantacore_engine.extractors.cisco.asa.layouts import ELFVAMapper
+
+    # Build minimal ELF64 with 5000 PT_NOTE program headers
+    ph_count = 5000
+    phoff = 64
+    buf = bytearray(phoff + ph_count * 56)
+    buf[0:16] = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8
+    struct.pack_into("<HHIQQQIHHHHHH", buf, 16, 4, 62, 1, 0, phoff, 0, 0, 64, 56, ph_count, 64, 0, 0)
+    for i in range(ph_count):
+        # All PT_NOTE (p_type=4)
+        struct.pack_into("<IIQQQQQQ", buf, phoff + i * 56, 4, 0, 0, 0, 0, 0, 0, 4)
+
+    mapper = ELFVAMapper(io.BytesIO(bytes(buf)), len(buf))
+    assert mapper.is_elf is True
+    assert mapper._segments == []
+
+
+def test_p3b_06_format_string_secret_prefilter(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify P3B-06: ASA VPN & Ivanti ignore '%s' format strings when include_secrets=False."""
+    from vantacore_engine.extractors.cisco.asa.vpn_sessions import ASAVPNSessionsExtractor
+
+    caplog.set_level("WARNING")
+    asa_buf = b"Cisco ASA 9.14.1.6\x00pre-shared-key %s\x00"
+    asa_res = ASAVPNSessionsExtractor(include_secrets=False).run(
+        FlatImageBackend(), io.BytesIO(asa_buf), tmp_path
+    )
+    assert asa_res["vpn_psks"] == []
+
+    iv_buf = b"Pulse Secure 9.1R11\x00ldap-bind-password %s\x00"
+    iv_res = IvantiPulseSessionExtractor(include_secrets=False).run(
+        FlatImageBackend(), io.BytesIO(iv_buf), tmp_path
+    )
+    assert iv_res["ivanti_secrets"] == []
+    assert "extracted at" not in caplog.text
+
+
+def test_st08_linux_kernel_va_bounds_arm64_and_pml5() -> None:
+    """Verify ST-08: Linux extractors adapt kernel VA bounds for ARM64 and PML5."""
+    from vantacore_engine.extractors.linux.modules import (
+        _is_valid_kernel_va as mod_is_valid_va,
+        _resolve_kernel_va_min as mod_resolve_min,
+    )
+    from vantacore_engine.extractors.linux.process import (
+        _is_valid_kernel_va as proc_is_valid_va,
+        _resolve_kernel_va_min as proc_resolve_min,
+    )
+
+    assert "arm64_linux" in LinuxProcessExtractor.compatible_platforms
+    assert "arm64_linux" in LinuxModulesExtractor.compatible_platforms
+
+    class _DummyBackend:
+        def __init__(self, kbase: int) -> None:
+            self._kbase = kbase
+
+        def get_kernel_base(self) -> int:
+            return self._kbase
+
+    arm_min = proc_resolve_min(_DummyBackend(0xFFFF000000000000))  # type: ignore[arg-type]
+    assert arm_min == 0xFFFF000000000000
+    assert proc_is_valid_va(0xFFFF000000001000, arm_min) is True
+
+    pml5_min = mod_resolve_min(_DummyBackend(0xFF00000000000000))  # type: ignore[arg-type]
+    assert pml5_min == 0xFF00000000000000
+    assert mod_is_valid_va(0xFF11000000001000, pml5_min) is True

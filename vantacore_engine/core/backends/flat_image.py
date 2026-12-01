@@ -47,6 +47,11 @@ class FlatImageBackend(TranslationBackend):
         dump_handle.seek(0, 2)
         self._file_size = dump_handle.tell()
         dump_handle.seek(0)
+        if swap_path:
+            logger.warning(
+                "FlatImageBackend: swap_path (%s) ignored for non-paged flat image",
+                swap_path,
+            )
         logger.info("Initialized FlatImageBackend with file size %d bytes", self._file_size)
 
     def read_virtual(self, namespace_id: str, virtual_address: int, length: int) -> bytes:

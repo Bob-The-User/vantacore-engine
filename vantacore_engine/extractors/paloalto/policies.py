@@ -217,6 +217,9 @@ class PANPolicyExtractor(BaseExtractor):
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
 
+            if self._hop_tracker.truncated:
+                break
+
         if not policies:
             logger.warning(
                 "PANPolicyExtractor: 0 policy structs matched; falling back to text_pattern scan."

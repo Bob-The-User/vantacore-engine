@@ -849,6 +849,381 @@ def generate_zram_zswap_dram() -> None:
     print(f"Generated {out_path.name} ({len(buf)} bytes)")
 
 
+def generate_elf_core_arm64() -> None:
+    """Generate mock_elf_core_arm64.bin (64 KB ELF64 AArch64 core dump with page tables)."""
+    buf = bytearray(65536)
+
+    # ELF64 LE ET_CORE (4), EM_AARCH64 (183)
+    e_ident = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8
+    elf_hdr = e_ident + struct.pack(
+        "<HHIQQQIHHHHHH",
+        4,      # e_type = ET_CORE
+        183,    # e_machine = EM_AARCH64
+        1,      # e_version
+        0,      # e_entry
+        64,     # e_phoff
+        0,      # e_shoff
+        0,      # e_flags
+        64,     # e_ehsize
+        56,     # e_phentsize
+        1,      # e_phnum
+        64,     # e_shentsize
+        0,      # e_shnum
+        0,      # e_shstrndx
+    )
+    buf[0:64] = elf_hdr
+
+    # PT_NOTE (p_type=4) at offset 128
+    note_desc = b"KERNELOFFSET=0\nPAGESIZE=4096\n"
+    note_hdr = struct.pack("<III", 11, len(note_desc), 0)
+    note_name = b"VMCOREINFO\x00\x00"
+    note_blob = note_hdr + note_name + note_desc
+    phdr = struct.pack("<IIQQQQQQ", 4, 0, 128, 0, 0, len(note_blob), 0, 4)
+    buf[64:120] = phdr
+    buf[128 : 128 + len(note_blob)] = note_blob
+
+    # Synthetic TCR marker at 0x200: 4KB granule (TG1=0b10), VA_BITS=48 (T1SZ=16)
+    tcr_el1 = (0b10 << 30) | (16 << 16)
+    ttbr0 = 0x1000
+    ttbr1 = 0x2000
+    buf[0x200 : 0x200 + 20] = b"VANTACORE_ARM64_TCR\x00"
+    struct.pack_into("<QQQ", buf, 0x214, tcr_el1, ttbr0, ttbr1)
+
+    # Map kernel VA 0xFFFF000000001000 via TTBR1=0x2000 -> 0x3000 -> 0x4000 -> 0x5000 -> 0x6000
+    struct.pack_into("<Q", buf, 0x2000 + 0 * 8, 0x3000 | 0x3)
+    struct.pack_into("<Q", buf, 0x3000 + 0 * 8, 0x4000 | 0x3)
+    struct.pack_into("<Q", buf, 0x4000 + 0 * 8, 0x5000 | 0x3)
+    struct.pack_into("<Q", buf, 0x5000 + 1 * 8, 0x6000 | 0x3)
+    msg = b"ARM64_ELF_CORE_OK!"
+    buf[0x6000 : 0x6000 + len(msg)] = msg
+
+    out_path = FIXTURES_DIR / "mock_elf_core_arm64.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_arm64_dram() -> None:
+    """Generate mock_arm64_dram.bin (256 KB raw ARM64 DRAM with DTB, TBI user & kernel maps)."""
+    buf = bytearray(256 * 1024)
+
+    # Flattened DTB header at 0x0
+    struct.pack_into(">IIIIII", buf, 0x0, 0xD00DFEED, 256, 40, 200, 16, 17)
+
+    # Synthetic TCR marker at 0x200: 4KB granule, VA_BITS=48, ASID-tagged TTBR0, TTBR1=0x8000
+    tcr_el1 = (0b10 << 30) | (16 << 16)
+    ttbr0 = 0xABCD000000004000
+    ttbr1 = 0x8000
+    buf[0x200 : 0x200 + 20] = b"VANTACORE_ARM64_TCR\x00"
+    struct.pack_into("<QQQ", buf, 0x214, tcr_el1, ttbr0, ttbr1)
+
+    # User VA 0xB400000000001000 (TBI tag 0xB4) via TTBR0=0x4000 -> 0x5000 -> 0x6000 -> 0x7000 -> 0x10000
+    struct.pack_into("<Q", buf, 0x4000, 0x5000 | 0x3)
+    struct.pack_into("<Q", buf, 0x5000, 0x6000 | 0x3)
+    struct.pack_into("<Q", buf, 0x6000, 0x7000 | 0x3)
+    struct.pack_into("<Q", buf, 0x7000 + 1 * 8, 0x10000 | 0x3)
+    umsg = b"ARM64_USER_TBI_OK!"
+    buf[0x10000 : 0x10000 + len(umsg)] = umsg
+
+    # Kernel VA 0xFFFF000000001000 via TTBR1=0x8000 -> 0x9000 -> 0xA000 -> 0xB000 -> 0x11000
+    struct.pack_into("<Q", buf, 0x8000, 0x9000 | 0x3)
+    struct.pack_into("<Q", buf, 0x9000, 0xA000 | 0x3)
+    struct.pack_into("<Q", buf, 0xA000, 0xB000 | 0x3)
+    struct.pack_into("<Q", buf, 0xB000 + 1 * 8, 0x11000 | 0x3)
+    kmsg = b"ARM64_KERNEL_DRAM_OK!"
+    buf[0x11000 : 0x11000 + len(kmsg)] = kmsg
+
+    out_path = FIXTURES_DIR / "mock_arm64_dram.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_windows_pagefile() -> None:
+    """Generate mock_windows_pagefile.bin (64 KB Windows pagefile.sys image)."""
+    buf = bytearray(65536)
+    p2 = b"WIN_PAGEFILE_PAGE_2_OK!"
+    p5 = b"WIN_PAGEFILE_PAGE_5_OK!"
+    buf[0x2000 : 0x2000 + len(p2)] = p2
+    buf[0x5000 : 0x5000 + len(p5)] = p5
+
+    out_path = FIXTURES_DIR / "mock_windows_pagefile.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def _write_win_ustr(buf: bytearray, phys: int, length: int, buf_va: int) -> None:
+    """Write a 16-byte Windows _UNICODE_STRING header into buf."""
+    struct.pack_into("<HH", buf, phys, length, length + 2)
+    struct.pack_into("<Q", buf, phys + 8, buf_va)
+
+
+def generate_windows_x64() -> None:
+    """Generate mock_windows_x64.bin (512 KB Windows x64 DRAM with KDBG, PTEs, EPROCESS, VAD, PEB, Net, Reg)."""
+    buf = bytearray(512 * 1024)
+
+    # KDBG header at 0x1000
+    buf[0x1010:0x1014] = b"KDBG"
+    struct.pack_into("<I", buf, 0x1014, 0x340)
+    struct.pack_into("<Q", buf, 0x1018, 0xFFFFF80000000000)
+    struct.pack_into("<Q", buf, 0x1048, 0)
+    struct.pack_into("<Q", buf, 0x1050, 0xFFFFF80000005000)  # PsActiveProcessHead
+    struct.pack_into("<Q", buf, 0x1058, 0x10000)             # SystemDtb
+    markers = b"ntoskrnl.exe\x00Windows NT\x00"
+    buf[0x1100 : 0x1100 + len(markers)] = markers
+
+    # System PML4 at 0x10000: 0xFFFFF80000000000 has pml4i=496
+    struct.pack_into("<Q", buf, 0x10000 + 496 * 8, 0x11000 | 0x1)
+    struct.pack_into("<Q", buf, 0x11000, 0x12000 | 0x1)
+    struct.pack_into("<Q", buf, 0x12000, 0x13000 | 0x1)
+
+    # System PT at 0x13000
+    for pti in (5, 6, 9):
+        struct.pack_into("<Q", buf, 0x13000 + pti * 8, (pti * 0x1000 + 0x10000) | 0x1)
+    # 0xFFFFF80000020000 -> Hardware PTE -> 0x30000
+    struct.pack_into("<Q", buf, 0x13000 + 0x20 * 8, 0x30000 | 0x1)
+    # 0xFFFFF80000021000 -> Transition PTE (bit 11=1, bit 10=0, PFN=0x31)
+    struct.pack_into("<Q", buf, 0x13000 + 0x21 * 8, (0x31 << 12) | (1 << 11))
+    # 0xFFFFF80000022000 -> Software Pagefile PTE (pf_high=2, pf_num=0)
+    struct.pack_into("<Q", buf, 0x13000 + 0x22 * 8, 2 << 32)
+    # 0xFFFFF80000023000 -> DemandZero PTE (pf_high=0, bit 5 protection)
+    struct.pack_into("<Q", buf, 0x13000 + 0x23 * 8, 0x20)
+    # 0xFFFFF80000024000 -> Prototype PTE (bit 10=1)
+    struct.pack_into("<Q", buf, 0x13000 + 0x24 * 8, (1 << 10) | (0x31 << 12))
+
+    buf[0x30000 : 0x30000 + 14] = b"WIN_HW_PTE_OK!"
+    buf[0x31000 : 0x31000 + 17] = b"WIN_TRANS_PTE_OK!"
+
+    # PsActiveProcessHead at 0x15000 (VA 0xFFFFF80000005000) -> notepad EPROCESS.ActiveProcessLinks (VA 0xFFFFF80000006458)
+    struct.pack_into("<QQ", buf, 0x15000, 0xFFFFF80000006458, 0xFFFFF80000006458)
+
+    # Proc pool block at 0x16000 (payload at 0x16010, VA 0xFFFFF80000006010)
+    buf[0x16002] = 0x90  # block_size = 0x900
+    buf[0x16003] = 0x02  # non-zero pool_type
+    buf[0x16004:0x16008] = b"Proc"
+    ep = 0x16010
+    struct.pack_into("<Q", buf, ep + 0x28, 0x20000)              # DTB
+    struct.pack_into("<Q", buf, ep + 0x280, 0x21000)             # UserDTB -> KVA Shadow
+    struct.pack_into("<Q", buf, ep + 0x440, 1024)                # PID
+    struct.pack_into("<QQ", buf, ep + 0x448, 0xFFFFF80000005000, 0xFFFFF80000005000)
+    struct.pack_into("<Q", buf, ep + 0x540, 4)                   # PPID
+    struct.pack_into("<Q", buf, ep + 0x550, 0x0000000000100000)  # PEB
+    buf[ep + 0x5A8 : ep + 0x5A8 + 12] = b"notepad.exe\x00"
+    struct.pack_into("<Q", buf, ep + 0x7D8, 0xFFFFF80000009000)  # VadRoot
+
+    # Protected DKOM Pro\xe3 pool block at 0x17000 (unlinked malware.exe, PID 2048)
+    buf[0x17002] = 0x70  # block_size = 0x700
+    buf[0x17003] = 0x02
+    buf[0x17004:0x17008] = b"Pro\xe3"
+    ep2 = 0x17010
+    struct.pack_into("<Q", buf, ep2 + 0x28, 0x20000)
+    struct.pack_into("<Q", buf, ep2 + 0x440, 2048)
+    struct.pack_into("<Q", buf, ep2 + 0x540, 1024)
+    buf[ep2 + 0x5A8 : ep2 + 0x5A8 + 12] = b"malware.exe\x00"
+
+    # Network pool blocks at 0x18000, 0x18100, 0x18200
+    for net_off, tag, af, state, lp, rp, pid, lip, rip in (
+        (0x18000, b"TcpE", 2, 4, 49152, 443, 1024, bytes([10, 1, 2, 3]), bytes([93, 184, 216, 34])),
+        (0x18100, b"TcpL", 2, 1, 3389, 0, 1024, bytes([10, 1, 2, 3]), bytes([0, 0, 0, 0])),
+        (0x18200, b"UdpA", 2, 0, 5353, 0, 1024, bytes([10, 1, 2, 3]), bytes([0, 0, 0, 0])),
+    ):
+        buf[net_off + 2] = 0x06  # block_size = 0x60
+        buf[net_off + 3] = 0x02
+        buf[net_off + 4 : net_off + 8] = tag
+        pay = net_off + 16
+        struct.pack_into("<HB", buf, pay, af, state)
+        struct.pack_into(">HH", buf, pay + 4, lp, rp)
+        struct.pack_into("<I", buf, pay + 8, pid)
+        buf[pay + 16 : pay + 16 + 4] = lip
+        buf[pay + 32 : pay + 32 + 4] = rip
+
+    # VAD tree at 0x19000 (VA 0xFFFFF80000009000)
+    # Root: RWX private unbacked (prot=6, private=1, vad_type=0)
+    struct.pack_into("<QQ", buf, 0x19000, 0, 0xFFFFF80000009100)
+    struct.pack_into("<II", buf, 0x19018, 0x00000200, 0x0000020F)
+    struct.pack_into("<BB", buf, 0x19020, 0x2, 0x2)
+    struct.pack_into("<I", buf, 0x19030, (6 << 3) | (1 << 15))
+
+    # Child: VadImageMap (prot=3, private=0, vad_type=2) at 0x110000..0x11FFFF
+    struct.pack_into("<QQ", buf, 0x19100, 0, 0)
+    struct.pack_into("<II", buf, 0x19118, 0x110, 0x11F)
+    struct.pack_into("<I", buf, 0x19130, (3 << 3) | 2)
+    evil_path = "\\Windows\\System32\\evil_unlinked.dll".encode("utf-16-le")
+    buf[0x19200 : 0x19200 + len(evil_path)] = evil_path
+    _write_win_ustr(buf, 0x19148, len(evil_path), 0xFFFFF80000009200)
+
+    # notepad.exe user PML4 at 0x20000 mapping 0x100000..0x103000 -> 0x24000..0x27000
+    struct.pack_into("<Q", buf, 0x20000, 0x21000 | 0x1)
+    struct.pack_into("<Q", buf, 0x21000, 0x22000 | 0x1)
+    struct.pack_into("<Q", buf, 0x22000, 0x23000 | 0x1)
+    for idx, phys in ((0x100, 0x24000), (0x101, 0x25000), (0x102, 0x26000), (0x103, 0x27000)):
+        struct.pack_into("<Q", buf, 0x23000 + idx * 8, phys | 0x1)
+
+    # PEB at 0x24000 (VA 0x100000) -> Ldr = 0x101000
+    struct.pack_into("<Q", buf, 0x24018, 0x101000)
+    # PEB_LDR_DATA at 0x25000 (VA 0x101000)
+    struct.pack_into("<Q", buf, 0x25010, 0x102000)  # InLoadOrderModuleList -> entry 1
+    struct.pack_into("<Q", buf, 0x25020, 0x102010)  # InMemoryOrderModuleList -> entry 1 + 0x10
+
+    # Entry 1 at 0x26000 (VA 0x102000): kernel32.dll (in both InLoad and InMemory)
+    struct.pack_into("<Q", buf, 0x26000, 0x101010)  # InLoadOrderLinks.Flink -> head
+    struct.pack_into("<Q", buf, 0x26010, 0x102110)  # InMemoryOrderLinks.Flink -> entry 2 + 0x10
+    struct.pack_into("<Q", buf, 0x26030, 0x108000)  # DllBase
+    struct.pack_into("<I", buf, 0x26040, 0x10000)
+    k32_base = "kernel32.dll".encode("utf-16-le")
+    k32_full = "C:\\Windows\\System32\\kernel32.dll".encode("utf-16-le")
+    buf[0x27000 : 0x27000 + len(k32_base)] = k32_base
+    buf[0x27100 : 0x27100 + len(k32_full)] = k32_full
+    _write_win_ustr(buf, 0x26048, len(k32_full), 0x103100)
+    _write_win_ustr(buf, 0x26058, len(k32_base), 0x103000)
+
+    # Entry 2 at 0x26100 (VA 0x102100): evil_unlinked.dll (ONLY in InMemoryOrder!)
+    struct.pack_into("<Q", buf, 0x26110, 0x101020)  # InMemoryOrderLinks.Flink -> head
+    struct.pack_into("<Q", buf, 0x26130, 0x110000)  # DllBase matches VadImageMap
+    struct.pack_into("<I", buf, 0x26140, 0x10000)
+    evil_base = "evil_unlinked.dll".encode("utf-16-le")
+    buf[0x27200 : 0x27200 + len(evil_base)] = evil_base
+    _write_win_ustr(buf, 0x26158, len(evil_base), 0x103200)
+
+    # Registry hive (regf at 0x28000, hbin at 0x29000)
+    buf[0x28000:0x28004] = b"regf"
+    struct.pack_into("<I", buf, 0x28024, 0x20)
+    sam_name = "SAM".encode("utf-16-le")
+    buf[0x28030 : 0x28030 + len(sam_name)] = sam_name
+
+    buf[0x29000:0x29004] = b"hbin"
+    struct.pack_into("<II", buf, 0x29004, 0, 0x1000)
+    # Cell 1 at 0x29020: nk cell (allocated -0x70)
+    struct.pack_into("<i", buf, 0x29020, -0x70)
+    buf[0x29024:0x29026] = b"nk"
+    struct.pack_into("<II", buf, 0x29024 + 0x24, 1, 0x100)
+    struct.pack_into("<H", buf, 0x29024 + 0x4C, 13)
+    buf[0x29024 + 0x50 : 0x29024 + 0x5D] = b"ControlSet001"
+    # Cell 2 at 0x29090: vk cell (allocated -0x30) for DefaultPassword
+    struct.pack_into("<i", buf, 0x29090, -0x30)
+    buf[0x29094:0x29096] = b"vk"
+    struct.pack_into("<HIII", buf, 0x29094 + 0x02, 15, 28, 0x100, 1)
+    buf[0x29094 + 0x14 : 0x29094 + 0x14 + 15] = b"DefaultPassword"
+    # Data cell at 0x29100
+    struct.pack_into("<i", buf, 0x29100, -0x30)
+    pw_bytes = "WinSecret!2026".encode("utf-16-le")
+    buf[0x29104 : 0x29104 + len(pw_bytes)] = pw_bytes
+
+    out_path = FIXTURES_DIR / "mock_windows_x64.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_windows_crashdump() -> None:
+    """Generate mock_windows_crashdump.bin (64 KB PAGEDU64 dump with non-zero base runs)."""
+    buf = bytearray(65536)
+    buf[0:8] = b"PAGEDU64"
+    struct.pack_into("<II", buf, 0x08, 15, 19045)
+    struct.pack_into("<Q", buf, 0x10, 0x10000)               # DirectoryTableBase (GPA)
+    struct.pack_into("<Q", buf, 0x20, 0xFFFFF80000001000)    # KdDebuggerDataBlock
+    struct.pack_into("<IIQ", buf, 0x88, 2, 0, 8)             # 2 runs, 8 pages total
+    struct.pack_into("<QQ", buf, 0x98, 0x10, 4)              # GPA 0x10000..0x14000 -> file 0x2000
+    struct.pack_into("<QQ", buf, 0xA8, 0x20, 4)              # GPA 0x20000..0x24000 -> file 0x6000
+
+    # GPA 0x10000 (file 0x2000): PML4 mapping 0xFFFFF80000000000 -> GPA 0x20000
+    struct.pack_into("<Q", buf, 0x2000 + 496 * 8, 0x11000 | 0x1)
+    struct.pack_into("<Q", buf, 0x3000, 0x12000 | 0x1)
+    struct.pack_into("<Q", buf, 0x4000, 0x13000 | 0x1)
+    struct.pack_into("<Q", buf, 0x5000, 0x20000 | 0x1)
+
+    # GPA 0x20000 (file 0x6000): payload + KDBG at GPA 0x21000 (file 0x7000)
+    msg = b"PAGEDU64_NONZERO_RUN_OK!"
+    buf[0x6000 : 0x6000 + len(msg)] = msg
+    buf[0x7010:0x7014] = b"KDBG"
+    struct.pack_into("<I", buf, 0x7014, 0x340)
+    struct.pack_into("<Q", buf, 0x7018, 0xFFFFF80000000000)
+    struct.pack_into("<Q", buf, 0x7058, 0x10000)
+
+    out_path = FIXTURES_DIR / "mock_windows_crashdump.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_hypervisor_ept() -> None:
+    """Generate mock_hypervisor_ept.bin (128 KB Intel VMCS + execute-only EPT dump)."""
+    buf = bytearray(128 * 1024)
+
+    # VMCS header at HPA 0x1000
+    struct.pack_into("<II", buf, 0x1000, 1, 0)
+    buf[0x1008:0x100C] = b"VMCS"
+    eptp = 0x2000 | (3 << 3) | 6
+    struct.pack_into("<QQ", buf, 0x1010, eptp, 0x6000)
+
+    # 4-level EPT at HPA 0x2000..0x5000 mapping GPAs 0x6000..0xA000 -> HPAs 0x10000..0x14000
+    struct.pack_into("<Q", buf, 0x2000, 0x3000 | 0x7)
+    struct.pack_into("<Q", buf, 0x3000, 0x4000 | 0x7)
+    struct.pack_into("<Q", buf, 0x4000, 0x5000 | 0x7)
+    for idx, gpa_page, hpa_page, perm in (
+        (0x6, 0x6000, 0x10000, 0x7),
+        (0x7, 0x7000, 0x11000, 0x7),
+        (0x8, 0x8000, 0x12000, 0x7),
+        (0x9, 0x9000, 0x13000, 0x7),
+        (0xA, 0xA000, 0x14000, 0x4),  # Execute-only EPT entry!
+    ):
+        del gpa_page
+        struct.pack_into("<Q", buf, 0x5000 + idx * 8, hpa_page | perm)
+
+    # Guest stage-1 PML4 at GPA 0x6000 (HPA 0x10000) mapping GVA 0xFFFF888000001000 -> GPA 0xA000
+    struct.pack_into("<Q", buf, 0x10000 + 0x111 * 8, 0x7000 | 0x1)
+    struct.pack_into("<Q", buf, 0x11000, 0x8000 | 0x1)
+    struct.pack_into("<Q", buf, 0x12000, 0x9000 | 0x1)
+    struct.pack_into("<Q", buf, 0x13000 + 1 * 8, 0xA000 | 0x1)
+
+    msg = b"HYPERVISOR_EPT_XO_OK!"
+    buf[0x14000 : 0x14000 + len(msg)] = msg
+
+    out_path = FIXTURES_DIR / "mock_hypervisor_ept.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_hypervisor_npt() -> None:
+    """Generate mock_hypervisor_npt.bin (128 KB AMD VMCB + NPT two-stage dump)."""
+    buf = bytearray(128 * 1024)
+
+    # VMCB header at HPA 0x1000
+    buf[0x1000:0x1004] = b"VMCB"
+    struct.pack_into("<Q", buf, 0x1090, 1)       # np_enable = 1
+    struct.pack_into("<Q", buf, 0x10B0, 0x2000)  # n_cr3
+    struct.pack_into("<Q", buf, 0x1558, 0x6000)  # guest_cr3
+
+    # 4-level NPT at HPA 0x2000..0x5000
+    struct.pack_into("<Q", buf, 0x2000, 0x3000 | 0x1)
+    struct.pack_into("<Q", buf, 0x3000, 0x4000 | 0x1)
+    struct.pack_into("<Q", buf, 0x4000, 0x5000 | 0x1)
+    for idx, hpa_page in (
+        (0x6, 0x10000),
+        (0x7, 0x11000),
+        (0x8, 0x12000),
+        (0x9, 0x13000),
+        (0xA, 0x14000),
+    ):
+        struct.pack_into("<Q", buf, 0x5000 + idx * 8, hpa_page | 0x1)
+
+    # Guest stage-1 PML4 at GPA 0x6000 (HPA 0x10000) mapping GVA 0xFFFF888000001000 -> GPA 0xA000
+    struct.pack_into("<Q", buf, 0x10000 + 0x111 * 8, 0x7000 | 0x1)
+    struct.pack_into("<Q", buf, 0x11000, 0x8000 | 0x1)
+    struct.pack_into("<Q", buf, 0x12000, 0x9000 | 0x1)
+    struct.pack_into("<Q", buf, 0x13000 + 1 * 8, 0xA000 | 0x1)
+
+    msg = b"HYPERVISOR_NPT_OK!"
+    buf[0x14000 : 0x14000 + len(msg)] = msg
+
+    out_path = FIXTURES_DIR / "mock_hypervisor_npt.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
 def generate_all() -> None:
     """Generate all mock binary test fixtures."""
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -869,6 +1244,13 @@ def generate_all() -> None:
     generate_pml5_dram()
     generate_kpti_dram()
     generate_elf_nt_file()
+    generate_elf_core_arm64()
+    generate_arm64_dram()
+    generate_windows_pagefile()
+    generate_windows_x64()
+    generate_windows_crashdump()
+    generate_hypervisor_ept()
+    generate_hypervisor_npt()
 
 
 if __name__ == "__main__":

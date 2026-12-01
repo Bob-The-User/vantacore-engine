@@ -239,6 +239,9 @@ class LinaProcessExtractor(BaseExtractor):
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
 
+            if self._hop_tracker.truncated:
+                break
+
         # 2. ELF PT_NOTE extraction (deduplicated against struct walk)
         dump_handle.seek(0)
         try:

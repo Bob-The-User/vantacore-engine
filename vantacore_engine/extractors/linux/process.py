@@ -26,8 +26,18 @@ _KERNEL_VA_MAX = 0xFFFFFFFFFFFF0000
 _VALID_STATES = {0, 1, 2, 4, 8, 16, 32, 64, 128}
 
 
-def _is_valid_kernel_va(va: int) -> bool:
-    return _KERNEL_VA_MIN <= va <= _KERNEL_VA_MAX
+def _is_valid_kernel_va(va: int, min_va: int = _KERNEL_VA_MIN) -> bool:
+    return min_va <= va <= _KERNEL_VA_MAX
+
+
+def _resolve_kernel_va_min(backend: TranslationBackend) -> int:
+    try:
+        kbase = backend.get_kernel_base()
+        if isinstance(kbase, int) and kbase >= 0xFF00000000000000:
+            return min(_KERNEL_VA_MIN, kbase)
+    except Exception:
+        pass
+    return _KERNEL_VA_MIN
 
 
 def _clean_comm(comm_bytes: bytes) -> Optional[str]:
@@ -49,6 +59,7 @@ class LinuxProcessExtractor(BaseExtractor):
     name = "linux/process"
     compatible_platforms = [
         "linux",
+        "arm64_linux",
         "cisco_iosxe",
         "cisco_ftd",
         "cisco_nxos",
@@ -58,13 +69,14 @@ class LinuxProcessExtractor(BaseExtractor):
     dependencies: list[str] = []
 
     def _read_task_struct(
-        self, backend: TranslationBackend, va: int
+        self, backend: TranslationBackend, va: int, min_va: int = _KERNEL_VA_MIN
     ) -> Optional[dict]:
         """Read and decode task_struct fields at virtual address.
 
         Args:
             backend: TranslationBackend instance.
             va: Task struct virtual address.
+            min_va: Minimum valid kernel virtual address.
 
         Returns:
             Dictionary with process details, or None if invalid.
@@ -91,7 +103,7 @@ class LinuxProcessExtractor(BaseExtractor):
 
         ppid = 0
         parent_va = struct.unpack_from("<Q", buf, _TASK_PARENT_OFFSET)[0]
-        if _is_valid_kernel_va(parent_va) and parent_va != va:
+        if _is_valid_kernel_va(parent_va, min_va) and parent_va != va:
             try:
                 parent_buf = backend.read_virtual("GLOBAL_KERNEL", parent_va, 0x600)
                 if len(parent_buf) >= _TASK_PID_OFFSET + 4:
@@ -110,11 +122,14 @@ class LinuxProcessExtractor(BaseExtractor):
             "va": va,
         }
 
-    def _find_init_task_va(self, backend: TranslationBackend) -> Optional[int]:
+    def _find_init_task_va(
+        self, backend: TranslationBackend, min_va: int = _KERNEL_VA_MIN
+    ) -> Optional[int]:
         """Find init_task virtual address using heuristic kernel scanning.
 
         Args:
             backend: TranslationBackend instance.
+            min_va: Minimum valid kernel virtual address.
 
         Returns:
             Virtual address integer if found, else None.
@@ -125,7 +140,7 @@ class LinuxProcessExtractor(BaseExtractor):
         except Exception:
             return None
 
-        if not kernel_base or not _is_valid_kernel_va(kernel_base):
+        if not kernel_base or not _is_valid_kernel_va(kernel_base, min_va):
             return None
 
         stride = 256
@@ -149,7 +164,7 @@ class LinuxProcessExtractor(BaseExtractor):
                         return va
 
             # Also check if init_task is around va
-            task_info = self._read_task_struct(backend, va)
+            task_info = self._read_task_struct(backend, va, min_va)
             if task_info and task_info["pid"] == 1:
                 comm = task_info["comm"]
                 if comm.startswith("systemd") or comm.startswith("init") or comm == "swapper":
@@ -179,9 +194,10 @@ class LinuxProcessExtractor(BaseExtractor):
         list_walk_pids = set()
         seen_pids = set()
         max_hops = 500_000
+        min_va = _resolve_kernel_va_min(backend)
 
         # Primary path: List walking
-        init_task_va = self._find_init_task_va(backend)
+        init_task_va = self._find_init_task_va(backend, min_va)
         if init_task_va is None:
             logger.warning(
                 "LinuxProcessExtractor: init_task not found via heuristic. Primary path returning empty."
@@ -201,12 +217,12 @@ class LinuxProcessExtractor(BaseExtractor):
                     break
 
                 va = queue.popleft()
-                if va in visited or va == 0 or not _is_valid_kernel_va(va):
+                if va in visited or va == 0 or not _is_valid_kernel_va(va, min_va):
                     continue
                 visited.add(va)
                 self._hop_tracker.hops_consumed += 1
 
-                task_info = self._read_task_struct(backend, va)
+                task_info = self._read_task_struct(backend, va, min_va)
                 if task_info:
                     pid = task_info["pid"]
                     if pid not in seen_pids:
@@ -227,9 +243,9 @@ class LinuxProcessExtractor(BaseExtractor):
                 try:
                     next_ptr_bytes = backend.read_virtual("GLOBAL_KERNEL", va + _TASK_TASKS_NEXT, 8)
                     next_ptr = struct.unpack_from("<Q", next_ptr_bytes)[0]
-                    if _is_valid_kernel_va(next_ptr):
+                    if _is_valid_kernel_va(next_ptr, min_va):
                         next_task_va = next_ptr - _TASK_TASKS_NEXT
-                        if _is_valid_kernel_va(next_task_va):
+                        if _is_valid_kernel_va(next_task_va, min_va):
                             queue.append(next_task_va)
                 except Exception:
                     pass

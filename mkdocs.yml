@@ -35,6 +35,10 @@ nav:
     - Palo Alto PAN-OS: user-guide/paloalto-panos.md
     - Ivanti Pulse Secure: user-guide/ivanti-pulsesecure.md
     - Cisco FTD & NX-OS: user-guide/cisco-ftd-nxos.md
+    - Windows x64 Analysis: user-guide/windows-analysis.md
+    - ARM64 & Hypervisor: user-guide/arm64-analysis.md
+    - Safe YARA Scanning: user-guide/yara-rules.md
+    - KSM & Shared Memory: user-guide/ksm-shared-memory.md
     - Chain of Custody: user-guide/chain-of-custody.md
   - Developer Guide:
     - Architecture Overview: developer-guide/architecture-overview.md

@@ -23,7 +23,7 @@ from vantacore_engine.extractors.cisco.asa.layouts import (
     read_memory,
     select_layout,
 )
-from vantacore_engine.utils.format_filter import filter_record
+from vantacore_engine.utils.format_filter import _is_contaminated, filter_record
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +224,7 @@ class ASAVPNSessionsExtractor(BaseExtractor):
                     break
                 val_start = idx + len(_PSK_PREFIX)
                 token = _extract_token(chunk, val_start)
-                if token:
+                if token and not _is_contaminated(token):
                     phys_off = offset + val_start
                     bucket = phys_off // 64
                     if bucket not in seen_psk_offsets:
@@ -393,6 +393,9 @@ class ASAVPNSessionsExtractor(BaseExtractor):
                     psks.append(c_psk)
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
+
+            if self._hop_tracker.truncated:
+                break
 
         if not sessions and not psks:
             logger.warning(

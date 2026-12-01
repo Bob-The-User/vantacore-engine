@@ -225,3 +225,50 @@ def test_compressed_swap_algorithm_banners_and_lz4_frame_page() -> None:
     resolver2 = CompressedSwapResolver(io.BytesIO(bytes(buf2)), len(buf2))
     assert resolver2.resolve_page(0, 1) is None
     assert resolver2._detected_algo == "lzo"
+
+
+def test_l1tf_inverted_swap_pte_candidates_and_resolution(
+    dump_path: Callable[[str], Path],
+) -> None:
+    """Verify P3B-07/ST-07: L1TF-inverted swap PTE resolves page from mock_linux_swap.bin."""
+    assert LinuxSwapReader.decode_x86_64_swap_pte_candidates(0) == []
+    assert LinuxSwapReader.decode_x86_64_swap_pte_candidates(0x101) == []
+
+    # Uninverted swap PTE for page 3, type 0
+    uninv = (3 << 6) | (0 << 1)
+    assert (0, 3) in LinuxSwapReader.decode_x86_64_swap_pte_candidates(uninv)
+
+    # L1TF bit-inverted PTE across 46-bit physical address mask (bit 0 remains 0)
+    l1tf_pte_46 = ((~uninv) & ((1 << 46) - 1)) & ~1
+    cands = LinuxSwapReader.decode_x86_64_swap_pte_candidates(l1tf_pte_46)
+    assert (0, 3) in cands
+
+    # End-to-end resolution via X86_64TranslationBackend using L1TF-inverted PTE
+    buf = bytearray(64 * 1024)
+    struct.pack_into("<Q", buf, 0x1000 + 0x111 * 8, 0x2000 | 1)
+    struct.pack_into("<Q", buf, 0x2000, 0x3000 | 1)
+    struct.pack_into("<Q", buf, 0x3000, 0x4000 | 1)
+    struct.pack_into("<Q", buf, 0x4000 + 3 * 8, l1tf_pte_46)
+
+    swap_path = dump_path("mock_linux_swap.bin")
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(bytes(buf)), swap_path=str(swap_path))
+    try:
+        data = backend.read_virtual("0x1000", 0xFFFF888000003000, 20)
+        assert data == b"SWAP_DISK_PAGE_3_OK!"
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize("phys_bits", [46, 39, 48, 52])
+def test_l1tf_swap_pte_candidates_across_all_phys_widths(phys_bits: int) -> None:
+    """Verify L1TF bit-inverted swap PTE decoding across 46/39/48/52-bit physical masks."""
+    uninv = (3 << 6) | (1 << 1)
+    l1tf_pte = ((~uninv) & ((1 << phys_bits) - 1)) & ~1
+    cands = LinuxSwapReader.decode_x86_64_swap_pte_candidates(l1tf_pte)
+    assert (1, 3) in cands
+
+    # Also test SWP_OFFSET_FIRST_BIT=9 encoding: type in [63:59], offset in [phys_bits-1:9]
+    swp_first_bit_pte = (~((2 << 59) | (3 << 9))) & ((1 << 64) - 1) & ~1
+    cands_b = LinuxSwapReader.decode_x86_64_swap_pte_candidates(swp_first_bit_pte)
+    assert (2, 3) in cands_b

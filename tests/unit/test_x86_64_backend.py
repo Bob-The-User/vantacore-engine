@@ -123,3 +123,58 @@ def test_huge_page_still_resolves() -> None:
 
     backend.initialize(io.BytesIO(buf))
     assert backend._walk_pml4(0x1000, 0x40) == 0x200040
+
+
+def test_vmcoreinfo_randomize_memory_extraction_and_caps() -> None:
+    """Verify ST-07: VMCOREINFO parsing extracts randomized bases and caps >64KB notes."""
+    buf = bytearray(128 * 1024)
+    note_desc = (
+        b"NUMBER(phys_base)=0x400000\n"
+        b"NUMBER(page_offset_base)=0xffff910000000000\n"
+        b"NUMBER(vmalloc_base)=0xffffd20000000000\n"
+        b"NUMBER(vmemmap_base)=0xffffec0000000000\n"
+    )
+    note_hdr = struct.pack("<III", 11, len(note_desc), 0)
+    note_blob = note_hdr + b"VMCOREINFO\x00\x00" + note_desc
+    buf[0x200 : 0x200 + len(note_blob)] = note_blob
+
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(bytes(buf)))
+    layout = backend.get_memory_layout()
+    assert layout["phys_base"] == 0x400000
+    assert layout["page_offset_base"] == 0xFFFF910000000000
+    assert layout["vmalloc_base"] == 0xFFFFD20000000000
+    assert layout["vmemmap_base"] == 0xFFFFEC0000000000
+    assert layout["pml5_enabled"] is False
+
+    # Oversized descsz (> 65536) must be ignored safely
+    bad_buf = bytearray(128 * 1024)
+    bad_hdr = struct.pack("<III", 11, 70000, 0)
+    bad_buf[0x200 : 0x200 + 24] = bad_hdr + b"VMCOREINFO\x00\x00"
+    bad_buf[0x218 : 0x218 + 38] = b"NUMBER(vmalloc_base)=0xffffd20000000000"
+    backend_bad = X86_64TranslationBackend()
+    backend_bad.initialize(io.BytesIO(bytes(bad_buf)))
+    assert backend_bad.get_memory_layout()["vmalloc_base"] == 0xFFFFC90000000000
+
+
+def test_vmalloc_and_vmemmap_pgd_probe_and_pml5_defaults() -> None:
+    """Verify PGD fallback probing for vmalloc/vmemmap and PML5 default layout."""
+    buf = bytearray(128 * 1024)
+    struct.pack_into("<H", buf, 0x2000, 0x0FFF)
+    struct.pack_into("<Q", buf, 0x2002, 0xFFFF800000000000)
+    struct.pack_into("<Q", buf, 0x2000 + 410 * 8, 0x4000 | 1)
+    struct.pack_into("<Q", buf, 0x2000 + 470 * 8, 0x5000 | 1)
+
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(bytes(buf)))
+    layout = backend.get_memory_layout()
+    assert layout["vmalloc_base"] == (0xFFFF000000000000 | (410 << 39))
+    assert layout["vmemmap_base"] == (0xFFFF000000000000 | (470 << 39))
+
+    backend_pml5 = X86_64TranslationBackend()
+    backend_pml5.initialize(io.BytesIO(b"\x00" * 65536), force_pml5=True)
+    pml5_layout = backend_pml5.get_memory_layout()
+    assert pml5_layout["pml5_enabled"] is True
+    assert pml5_layout["page_offset_base"] == 0xFF11000000000000
+    assert pml5_layout["vmalloc_base"] == 0xFFA0000000000000
+    assert pml5_layout["vmemmap_base"] == 0xFFD4000000000000

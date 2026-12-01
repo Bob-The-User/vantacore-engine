@@ -20,7 +20,7 @@ from vantacore_engine.extractors.cisco.asa.layouts import (
     iter_sentinel_structs,
     read_memory,
 )
-from vantacore_engine.utils.format_filter import filter_record
+from vantacore_engine.utils.format_filter import _is_contaminated, filter_record
 
 logger = logging.getLogger(__name__)
 
@@ -201,7 +201,7 @@ class IvantiPulseSessionExtractor(BaseExtractor):
                         token = _extract_ascii_token(buf, 0, 64)
 
                     bucket = phys_off // 64
-                    if token and bucket not in seen_secret_offsets:
+                    if token and not _is_contaminated(token) and bucket not in seen_secret_offsets:
                         seen_secret_offsets.add(bucket)
                         logger.warning(
                             "Ivanti secret (%s) extracted at 0x%x. Handle with care.",
@@ -351,6 +351,9 @@ class IvantiPulseSessionExtractor(BaseExtractor):
                     secrets.append(c_sec)
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
+
+            if self._hop_tracker.truncated:
+                break
 
         need_dsid_fallback = len(sessions) == 0
         if need_dsid_fallback:

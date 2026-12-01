@@ -273,6 +273,9 @@ class PANSessionExtractor(BaseExtractor):
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
 
+            if self._hop_tracker.truncated:
+                break
+
         if not sessions:
             logger.warning(
                 "PANSessionExtractor: 0 session_t structs matched; falling back to text_pattern scan."

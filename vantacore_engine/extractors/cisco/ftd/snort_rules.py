@@ -233,6 +233,9 @@ class FTDSnortRulesExtractor(BaseExtractor):
                 if c_next != 0 and c_next not in visited:
                     chain_queue.append(c_next)
 
+            if self._hop_tracker.truncated:
+                break
+
         if not rules:
             logger.warning(
                 "FTDSnortRulesExtractor: 0 snort_rule_t structs matched; falling back to text_pattern scan."

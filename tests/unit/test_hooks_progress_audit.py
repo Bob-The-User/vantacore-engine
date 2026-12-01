@@ -166,6 +166,9 @@ def test_configure_logging_root_logger(tmp_output_dir: Path) -> None:
         configure_logging(log_file, debug=False)
         assert len(logger.handlers) == handlers_count
     finally:
+        for h in list(logger.handlers):
+            if h not in orig_handlers:
+                h.close()
         logger.handlers = orig_handlers
 
 
@@ -192,6 +195,8 @@ def test_logging_emit_stream_none_branch(tmp_output_dir: Path) -> None:
 
     log_file = tmp_output_dir / "stream_none.jsonl"
     handler = JSONLinesFileHandler(str(log_file))
+    if handler.stream is not None:
+        handler.stream.close()
     mock_stream = unittest.mock.MagicMock()
     mock_stream.write.side_effect = OSError("Disk write failure")
     handler.stream = mock_stream

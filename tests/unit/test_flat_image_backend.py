@@ -61,3 +61,14 @@ def test_uninitialized_read_virtual_raises_page_fault() -> None:
     backend = FlatImageBackend()
     with pytest.raises(PageFaultError):
         backend.read_virtual("FLAT_PHYSICAL", 0, 8)
+
+
+def test_flat_image_logs_warning_when_swap_path_provided(
+    dump_path: Callable[[str], Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify P3B-04: FlatImageBackend logs WARNING when swap_path is given."""
+    caplog.set_level("WARNING")
+    backend = FlatImageBackend()
+    with open(dump_path("mock_cisco_ios.bin"), "rb") as fh:
+        backend.initialize(fh, swap_path="/tmp/ignored_swap.img")
+    assert "ignored for non-paged flat image" in caplog.text

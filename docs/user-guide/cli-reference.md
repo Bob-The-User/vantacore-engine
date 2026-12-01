@@ -19,7 +19,7 @@ Execute end-to-end memory dump analysis, including appliance detection, architec
 #### Synopsis
 
 ```bash
-vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--force-pml5] [--swap-path SWAP_PATH] [--workers WORKERS] [--timeout TIMEOUT]
+vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--force-pml5] [--swap-path SWAP_PATH] [--pagefile-path PAGEFILE_PATH] [--yara-rules YARA_RULES] [--yara-timeout YARA_TIMEOUT] [--workers WORKERS] [--timeout TIMEOUT]
 ```
 
 #### Options
@@ -29,9 +29,12 @@ vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--
 | `<dump>` | Positional | Required | Path to raw memory dump or ELF core file. |
 | `--output-dir` | Path | `./vantacore_output_<hash>` | Directory where extraction artifacts and audit logs will be written. |
 | `--json` | Flag | `False` | Output extraction results to stdout as formatted JSON. |
-| `--include-secrets` | Flag | `False` | Include sensitive credentials (cleartext SNMP communities, VPN PSKs, Ivanti session keys/bind passwords) in output. |
+| `--include-secrets` | Flag | `False` | Include sensitive credentials (cleartext SNMP communities, VPN PSKs, Ivanti session keys/bind passwords, Windows Registry secrets) in output. |
 | `--force-pml5` | Flag | `False` | Force 5-level PML5 page-table walking (override automatic PML5 heuristic detection). |
 | `--swap-path` | Path | `None` | Optional path to a Linux swap image (`SWAPSPACE2`) for resolving swapped-out PTEs. |
+| `--pagefile-path` | Path | `None` | Optional path to a Windows `pagefile.sys` image for resolving paged-out Software PTEs. |
+| `--yara-rules` | Path | `None` | Optional path to a YARA rule file or directory of `.yar`/`.yara` files (`includes=False`). |
+| `--yara-timeout` | Integer | `30` | Timeout in seconds for YARA scanning. |
 | `--workers` | Integer | CPU Count | Number of concurrent worker processes for memory scanning. |
 | `--timeout` | Integer | `3600` | Global scan timeout limit in seconds. |
 
