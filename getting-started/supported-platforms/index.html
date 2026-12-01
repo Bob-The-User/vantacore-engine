@@ -778,6 +778,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../../user-guide/windows-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows x64 Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/arm64-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ARM64 & Hypervisor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/yara-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Safe YARA Scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/ksm-shared-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    KSM & Shared Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../user-guide/chain-of-custody/" class="md-nav__link">
         
   
@@ -1147,26 +1259,50 @@
 </tr>
 <tr>
 <td><strong>Generic Linux (ELF / DRAM)</strong></td>
-<td>x86_64 Translation Backend (PML4/PML5, KPTI, swap/<code>zram</code>/<code>zswap</code>)</td>
-<td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code></td>
+<td>x86_64 Translation Backend (PML4/PML5, KPTI, <code>CONFIG_RANDOMIZE_MEMORY</code>, swap/<code>zram</code>/<code>zswap</code>)</td>
+<td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
 <td>Dual-Path (List-walk + Slab carve)</td>
-<td><code>task_struct</code>, <code>net_device</code>, <code>module</code> + swap/<code>zram</code>/<code>zswap</code> page resolution</td>
+<td><code>task_struct</code>, <code>net_device</code>, <code>module</code> + <code>VMCOREINFO</code> + swap/<code>zram</code>/<code>zswap</code> page resolution</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>ARM64 Linux (ELF / DRAM)</strong></td>
+<td>ARM64 Translation Backend (<code>4KB</code>/<code>16KB</code>/<code>64KB</code> granules, <code>TTBR0</code>/<code>TTBR1</code>, TBI, KPTI)</td>
+<td><code>linux/process</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
+<td>Dual-Path (List-walk + Slab carve)</td>
+<td>AArch64 table walk (<code>VA_BITS</code> 39/42/48/52) + <code>VMCOREINFO</code> <code>KERNELOFFSET</code></td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Microsoft Windows x64 (<code>PAGEDU64</code> / DRAM)</strong></td>
+<td>Windows Translation Backend (PML4, KVA Shadow, Transition + <code>pagefile.sys</code> PTEs)</td>
+<td><code>windows/process</code>, <code>windows/vad</code>, <code>windows/modules</code>, <code>windows/network</code>, <code>windows/registry</code>, <code>generic/*</code></td>
+<td><code>ActiveProcessLinks</code> + <code>Proc</code> pool carving; PEB vs VAD cross-ref</td>
+<td><code>_EPROCESS</code>, <code>_MMVAD</code>, <code>PEB_LDR_DATA</code>, <code>TcpE</code>/<code>TcpL</code>/<code>UdpA</code>, <code>regf</code>/<code>hbin</code> (<code>nk</code>/<code>vk</code>)</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Hypervisor Guests (Intel EPT / AMD NPT)</strong></td>
+<td>Hypervisor Two-Stage Backend (<code>GVA -&gt; GPA -&gt; HPA</code>) wrapping inner guest backend</td>
+<td>Delegates to detected inner guest platform extractors + <code>generic/yara</code></td>
+<td>Inherited from inner guest backend</td>
+<td>4-level Intel VMCS EPT (incl. execute-only) &amp; AMD VMCB NPT with host-physical fallback</td>
 <td>Tier 1 (Stable)</td>
 </tr>
 <tr>
 <td><strong>Generic Flat Memory</strong></td>
 <td>FlatImageBackend</td>
-<td><code>generic/keys</code>, <code>generic/strings</code></td>
+<td><code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
 <td>N/A</td>
-<td>Heuristic entropy &amp; string scanning</td>
+<td>Heuristic entropy, string &amp; YARA scanning</td>
 <td>Tier 1 (Stable)</td>
 </tr>
 </tbody>
 </table>
 <h2 id="support-tiers">Support Tiers<a class="headerlink" href="#support-tiers" title="Permanent link">&para;</a></h2>
 <ol>
-<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, version-tagged struct-walk extractors with 4-level graceful degradation, and automated regression test coverage against deterministic binary fixtures (Cisco ASA, Cisco FTD, Cisco NX-OS, Cisco IOS, Cisco IOS-XE, Palo Alto PAN-OS, Ivanti Pulse Secure, Linux x86_64).</li>
-<li><strong>Swap &amp; Compressed Swap Support</strong>: The x86_64 backend supports Linux swap file images (<code>--swap-path</code>) as well as in-memory <code>zram</code> (<code>lz4_block</code>, <code>lzo</code>/<code>liblzo2</code>, <code>zstd</code>) and <code>zswap</code> RB-tree compressed swap pages across both 4-level (PML4) and 5-level (PML5) paging.</li>
+<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, version-tagged struct-walk extractors with 4-level graceful degradation, and automated regression test coverage against deterministic binary fixtures (Cisco ASA, Cisco FTD, Cisco NX-OS, Cisco IOS, Cisco IOS-XE, Palo Alto PAN-OS, Ivanti Pulse Secure, Linux x86_64/ARM64, Windows x64, Hypervisor EPT/NPT).</li>
+<li><strong>Swap &amp; Compressed Swap Support</strong>: The x86_64 and ARM64 backends support Linux swap file images (<code>--swap-path</code>) as well as in-memory <code>zram</code> (<code>lz4_block</code>, <code>lzo</code>/<code>liblzo2</code>, <code>zstd</code>) and <code>zswap</code> RB-tree compressed swap pages. The x86_64 swap decoder handles both standard uninverted Linux swap PTEs and L1TF-inverted swap PTEs across 39/46/48/52-bit physical address masks (<code>decode_x86_64_swap_pte_candidates</code>); Windows <code>--pagefile-path</code> resolves Software Pagefile PTEs (<code>PageFileHigh &gt; 0</code>).</li>
 </ol>
 
 

@@ -973,6 +973,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../windows-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows x64 Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../arm64-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ARM64 & Hypervisor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../yara-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Safe YARA Scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ksm-shared-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    KSM & Shared Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../chain-of-custody/" class="md-nav__link">
         
   
@@ -1473,7 +1585,7 @@
 <h3 id="vantacore-scan"><code>vantacore scan</code><a class="headerlink" href="#vantacore-scan" title="Permanent link">&para;</a></h3>
 <p>Execute end-to-end memory dump analysis, including appliance detection, architecture translation backend binding, and DAG extractor execution.</p>
 <h4 id="synopsis">Synopsis<a class="headerlink" href="#synopsis" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code>vantacore<span class="w"> </span>scan<span class="w"> </span>&lt;dump&gt;<span class="w"> </span><span class="o">[</span>--output-dir<span class="w"> </span>OUTPUT_DIR<span class="o">]</span><span class="w"> </span><span class="o">[</span>--json<span class="o">]</span><span class="w"> </span><span class="o">[</span>--include-secrets<span class="o">]</span><span class="w"> </span><span class="o">[</span>--force-pml5<span class="o">]</span><span class="w"> </span><span class="o">[</span>--swap-path<span class="w"> </span>SWAP_PATH<span class="o">]</span><span class="w"> </span><span class="o">[</span>--workers<span class="w"> </span>WORKERS<span class="o">]</span><span class="w"> </span><span class="o">[</span>--timeout<span class="w"> </span>TIMEOUT<span class="o">]</span>
+<div class="highlight"><pre><span></span><code>vantacore<span class="w"> </span>scan<span class="w"> </span>&lt;dump&gt;<span class="w"> </span><span class="o">[</span>--output-dir<span class="w"> </span>OUTPUT_DIR<span class="o">]</span><span class="w"> </span><span class="o">[</span>--json<span class="o">]</span><span class="w"> </span><span class="o">[</span>--include-secrets<span class="o">]</span><span class="w"> </span><span class="o">[</span>--force-pml5<span class="o">]</span><span class="w"> </span><span class="o">[</span>--swap-path<span class="w"> </span>SWAP_PATH<span class="o">]</span><span class="w"> </span><span class="o">[</span>--pagefile-path<span class="w"> </span>PAGEFILE_PATH<span class="o">]</span><span class="w"> </span><span class="o">[</span>--yara-rules<span class="w"> </span>YARA_RULES<span class="o">]</span><span class="w"> </span><span class="o">[</span>--yara-timeout<span class="w"> </span>YARA_TIMEOUT<span class="o">]</span><span class="w"> </span><span class="o">[</span>--workers<span class="w"> </span>WORKERS<span class="o">]</span><span class="w"> </span><span class="o">[</span>--timeout<span class="w"> </span>TIMEOUT<span class="o">]</span>
 </code></pre></div>
 <h4 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h4>
 <table>
@@ -1508,7 +1620,7 @@
 <td><code>--include-secrets</code></td>
 <td>Flag</td>
 <td><code>False</code></td>
-<td>Include sensitive credentials (cleartext SNMP communities, VPN PSKs, Ivanti session keys/bind passwords) in output.</td>
+<td>Include sensitive credentials (cleartext SNMP communities, VPN PSKs, Ivanti session keys/bind passwords, Windows Registry secrets) in output.</td>
 </tr>
 <tr>
 <td><code>--force-pml5</code></td>
@@ -1521,6 +1633,24 @@
 <td>Path</td>
 <td><code>None</code></td>
 <td>Optional path to a Linux swap image (<code>SWAPSPACE2</code>) for resolving swapped-out PTEs.</td>
+</tr>
+<tr>
+<td><code>--pagefile-path</code></td>
+<td>Path</td>
+<td><code>None</code></td>
+<td>Optional path to a Windows <code>pagefile.sys</code> image for resolving paged-out Software PTEs.</td>
+</tr>
+<tr>
+<td><code>--yara-rules</code></td>
+<td>Path</td>
+<td><code>None</code></td>
+<td>Optional path to a YARA rule file or directory of <code>.yar</code>/<code>.yara</code> files (<code>includes=False</code>).</td>
+</tr>
+<tr>
+<td><code>--yara-timeout</code></td>
+<td>Integer</td>
+<td><code>30</code></td>
+<td>Timeout in seconds for YARA scanning.</td>
 </tr>
 <tr>
 <td><code>--workers</code></td>
