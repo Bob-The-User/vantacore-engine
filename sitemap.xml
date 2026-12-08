@@ -2,82 +2,82 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/developer-guide/architecture-overview/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/developer-guide/contributing/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/developer-guide/writing-appliance-detectors/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/developer-guide/writing-backends/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/developer-guide/writing-extractors/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/getting-started/installation/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/getting-started/quickstart/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/getting-started/supported-platforms/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/appliance-forensics/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/arm64-analysis/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/chain-of-custody/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/cisco-ftd-nxos/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/cli-reference/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/dump-formats/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/ivanti-pulsesecure/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/ksm-shared-memory/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/paloalto-panos/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/windows-analysis/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
     <url>
          <loc>https://vantacore.github.io/vantacore-engine/user-guide/yara-rules/</loc>
-         <lastmod>2026-12-01</lastmod>
+         <lastmod>2026-12-08</lastmod>
     </url>
 </urlset>
