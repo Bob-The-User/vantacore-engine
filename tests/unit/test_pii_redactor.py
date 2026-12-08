@@ -144,3 +144,100 @@ def test_redact_ner_model_alias_and_oversized_blob_speed() -> None:
     out = r.redact(sample)
     assert "[[" not in out and "]]" not in out
     assert r.redact(out) == out
+
+
+def test_redact_ipv6_forms_and_stats(redactor: DualLayerPIIRedactor) -> None:
+    """Trap 1: IPv6 forms collapse to [REDACTED_IP] with exact redaction count."""
+    cases = [
+        "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+        "fe80::1ff:fe23:4567:890a",
+        "::1",
+        "::ffff:192.0.2.128",
+        "2001:db8::",
+        "::",
+    ]
+    for addr in cases:
+        sanitized, count = redactor.redact_with_stats(f"Host {addr} connected")
+        assert sanitized == "Host [REDACTED_IP] connected", f"Failed for {addr}: {sanitized}"
+        assert count == 1, f"Expected count 1 for {addr}, got {count}"
+
+
+def test_redact_forensic_non_pii_zero_false_positives(
+    redactor: DualLayerPIIRedactor,
+) -> None:
+    """Trap 2: Forensic hex/symbol strings remain unmodified with count == 0."""
+    non_pii = [
+        "0xffff888000000000",
+        "CR3:0x1a000",
+        "std::vector<int>",
+        "Lina::ConnTable",
+        "2026-12-04T15:54:45Z",
+        "12:34:56",
+        "0xfe80::1",
+        "1:2:3:4:5:6:7:8:9",
+        "1:2::3:4:5:6:7:8",
+        "foo::bar",
+        "x+44 20 7946 0958",
+        "+12345678901234567",
+    ]
+    for sample in non_pii:
+        sanitized, count = redactor.redact_with_stats(sample)
+        assert sanitized == sample, f"False positive on {sample}: {sanitized}"
+        assert count == 0, f"Expected count 0 for {sample}, got {count}"
+
+
+def test_redact_mac_e164_amex_and_idempotency(redactor: DualLayerPIIRedactor) -> None:
+    """Trap 3: MAC, E.164 phone, and 15-digit Amex redact and are idempotent."""
+    text = (
+        "MACs aa:bb:cc:dd:ee:ff and 00-1A-2B-3C-4D-5E; "
+        "Phones +44 20 7946 0958 and +49-30-901820; "
+        "Cards 3782-822463-10005 and 340000000000009."
+    )
+    pass1, count1 = redactor.redact_with_stats(text)
+    assert pass1 == (
+        "MACs [REDACTED_MAC] and [REDACTED_MAC]; "
+        "Phones [REDACTED_PHONE] and [REDACTED_PHONE]; "
+        "Cards [REDACTED_CC] and [REDACTED_CC]."
+    )
+    assert count1 == 6
+
+    pass2, count2 = redactor.redact_with_stats(pass1)
+    assert pass2 == pass1
+    assert count2 == 0
+
+
+def test_redact_dict_with_stats_deep_nesting_and_immutability(
+    redactor: DualLayerPIIRedactor,
+) -> None:
+    """Trap 4: 70-level nested dict is handled iteratively with depth cap >= 64."""
+    deep: dict = {"leaf": "10.0.0.1"}
+    for idx in range(70):
+        deep = {f"level_{idx}": deep}
+
+    # Add a top-level list-of-lists and PII to verify mixed container stats
+    payload = {
+        "root_ip": "192.168.1.10",
+        "nested_list": [["fe80::1", "aa:bb:cc:dd:ee:ff"], {"email": "a@b.com"}],
+        "deep": deep,
+    }
+
+    sanitized, count = redactor.redact_dict_with_stats(payload)
+    assert payload["root_ip"] == "192.168.1.10"
+    assert sanitized["root_ip"] == "[REDACTED_IP]"
+    assert sanitized["nested_list"][0] == ["[REDACTED_IP]", "[REDACTED_MAC]"]
+    assert sanitized["nested_list"][1]["email"] == "[REDACTED_EMAIL]"
+    assert count == 4
+
+    # Walk down 63 levels under "deep" (depth 1 -> 63) to verify level 64 is truncated
+    cur = sanitized["deep"]
+    for idx in range(69, 69 - 62, -1):
+        cur = cur[f"level_{idx}"]
+    # At depth 63, its child (depth 64) must be "[TRUNCATED_DEPTH]"
+    assert cur["level_7"] == "[TRUNCATED_DEPTH]"
+
+    # Edge: max_depth <= 0 returns empty dict
+    empty_res, empty_count = redactor.redact_dict_with_stats(payload, max_depth=0)
+    assert empty_res == {}
+    assert empty_count == 0
+    assert redactor.redact_with_stats("") == ("", 0)
+
