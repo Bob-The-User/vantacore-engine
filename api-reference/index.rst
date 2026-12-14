@@ -44,3 +44,33 @@ VantaCore Engine API Reference
    :members:
    :undoc-members:
    :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.linux_os
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.sonicwall_sma
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.fortinet_fortios
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.f5_bigip
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.juniper_junos
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vantacore_engine.core.backends.appliances.citrix_netscaler
+   :members:
+   :undoc-members:
+   :show-inheritance:

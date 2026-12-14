@@ -750,6 +750,146 @@
   
   
     <li class="md-nav__item">
+      <a href="../../user-guide/sonicwall-sma/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SonicWall SMA
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/fortinet-fortios/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortinet FortiOS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/f5-bigip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    F5 BIG-IP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/juniper-junos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Juniper Junos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/citrix-netscaler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citrix NetScaler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../user-guide/cisco-ftd-nxos/" class="md-nav__link">
         
   
@@ -1258,6 +1398,46 @@
 <td>Tier 1 (Stable)</td>
 </tr>
 <tr>
+<td><strong>SonicWall SMA (100/1000)</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>sonicwall/sma_sessions</code>, <code>sonicwall/sma_config</code>, <code>linux/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>SMAS</code> sessions (<code>swap_token</code> + key gating), <code>SMAC</code> config, persistence/OVERSTEP anomalies</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Fortinet FortiOS</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>fortinet/fortios_sessions</code>, <code>fortinet/fortios_policies</code>, <code>linux/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>FGSS</code> sessions (<code>SVPNCOOKIE</code> + PSK gating), <code>FGPL</code> policies &amp; admin accounts</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>F5 BIG-IP (TMOS)</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>f5/tmm_sessions</code>, <code>linux/*</code></td>
+<td>Supported via slab carving</td>
+<td><code>F5TM</code> TMM/APM sessions (<code>MRHSession</code> + key gating) + RADIUS secret fallback</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Juniper Junos (FreeBSD)</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>juniper/junos_sessions</code>, <code>generic/*</code></td>
+<td>N/A (FreeBSD)</td>
+<td><code>JNSS</code> <code>flowd</code> sessions &amp; <code>rpd</code> routes + <code>kmd</code> secret gating (<code>linux/*</code> excluded)</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
+<td><strong>Citrix NetScaler (FreeBSD)</strong></td>
+<td>x86_64 Translation Backend</td>
+<td><code>citrix/netscaler_sessions</code>, <code>generic/*</code></td>
+<td>N/A (FreeBSD)</td>
+<td><code>NSAS</code> AAA sessions (<code>NSC_AAAC</code>/<code>NSC_TMAS</code> + LDAP/RADIUS secret gating, <code>linux/*</code> excluded)</td>
+<td>Tier 1 (Stable)</td>
+</tr>
+<tr>
 <td><strong>Generic Linux (ELF / DRAM)</strong></td>
 <td>x86_64 Translation Backend (PML4/PML5, KPTI, <code>CONFIG_RANDOMIZE_MEMORY</code>, swap/<code>zram</code>/<code>zswap</code>)</td>
 <td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
@@ -1267,10 +1447,10 @@
 </tr>
 <tr>
 <td><strong>ARM64 Linux (ELF / DRAM)</strong></td>
-<td>ARM64 Translation Backend (<code>4KB</code>/<code>16KB</code>/<code>64KB</code> granules, <code>TTBR0</code>/<code>TTBR1</code>, TBI, KPTI)</td>
-<td><code>linux/process</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
+<td>ARM64 Translation Backend (<code>4KB</code>/<code>16KB</code>/<code>64KB</code> granules, <code>TTBR0</code>/<code>TTBR1</code>, TBI, KPTI, AArch64 swap)</td>
+<td><code>linux/process</code>, <code>linux/network</code>, <code>linux/modules</code>, <code>generic/keys</code>, <code>generic/strings</code>, <code>generic/yara</code></td>
 <td>Dual-Path (List-walk + Slab carve)</td>
-<td>AArch64 table walk (<code>VA_BITS</code> 39/42/48/52) + <code>VMCOREINFO</code> <code>KERNELOFFSET</code></td>
+<td>AArch64 table walk (<code>VA_BITS</code> 39/42/48/52) + <code>VMCOREINFO</code> <code>KERNELOFFSET</code> + AArch64 swap PTEs</td>
 <td>Tier 1 (Stable)</td>
 </tr>
 <tr>
@@ -1301,7 +1481,7 @@
 </table>
 <h2 id="support-tiers">Support Tiers<a class="headerlink" href="#support-tiers" title="Permanent link">&para;</a></h2>
 <ol>
-<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, version-tagged struct-walk extractors with 4-level graceful degradation, and automated regression test coverage against deterministic binary fixtures (Cisco ASA, Cisco FTD, Cisco NX-OS, Cisco IOS, Cisco IOS-XE, Palo Alto PAN-OS, Ivanti Pulse Secure, Linux x86_64/ARM64, Windows x64, Hypervisor EPT/NPT).</li>
+<li><strong>Tier 1 (Core Appliances)</strong>: Native platform detectors, version-tagged struct-walk extractors with 4-level graceful degradation, and automated regression test coverage against deterministic binary fixtures (Cisco ASA, Cisco FTD, Cisco NX-OS, Cisco IOS, Cisco IOS-XE, Palo Alto PAN-OS, Ivanti Pulse Secure, SonicWall SMA, Fortinet FortiOS, F5 BIG-IP, Juniper Junos, Citrix NetScaler, Linux x86_64/ARM64, Windows x64, Hypervisor EPT/NPT).</li>
 <li><strong>Swap &amp; Compressed Swap Support</strong>: The x86_64 and ARM64 backends support Linux swap file images (<code>--swap-path</code>) as well as in-memory <code>zram</code> (<code>lz4_block</code>, <code>lzo</code>/<code>liblzo2</code>, <code>zstd</code>) and <code>zswap</code> RB-tree compressed swap pages. The x86_64 swap decoder handles both standard uninverted Linux swap PTEs and L1TF-inverted swap PTEs across 39/46/48/52-bit physical address masks (<code>decode_x86_64_swap_pte_candidates</code>); Windows <code>--pagefile-path</code> resolves Software Pagefile PTEs (<code>PageFileHigh &gt; 0</code>).</li>
 </ol>
 
