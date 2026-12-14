@@ -19,6 +19,8 @@ class YaraResourceLimits:
     """Resource and safety caps enforced by ``SafeYaraScanner``."""
 
     max_rule_file_bytes: int = 1048576
+    max_rule_files: int = 500
+    max_total_source_bytes: int = 16 * 1024 * 1024
     max_rules_total: int = 500
     timeout_seconds: int = 30
     max_matches_per_rule: int = 1000
@@ -85,8 +87,14 @@ class SafeYaraScanner:
         if not rule_files:
             raise YaraCompileError(f"No YARA rule files found at: {rules_path}")
 
-        sources: dict[str, str] = {}
-        for idx, fpath in enumerate(rule_files):
+        if len(rule_files) > self._limits.max_rule_files:
+            raise YaraLimitError(
+                f"YARA rule file count {len(rule_files)} exceeds max_rule_files {self._limits.max_rule_files}"
+            )
+
+        total_source_bytes = 0
+        validated_files: list[Path] = []
+        for fpath in rule_files:
             fst = os.lstat(fpath)
             if not stat.S_ISREG(fst.st_mode):
                 raise YaraCompileError(f"Refusing non-regular rule file: {fpath}")
@@ -94,6 +102,15 @@ class SafeYaraScanner:
                 raise YaraLimitError(
                     f"YARA rule file {fpath.name} exceeds max size ({fst.st_size} > {self._limits.max_rule_file_bytes})"
                 )
+            total_source_bytes += fst.st_size
+            if total_source_bytes > self._limits.max_total_source_bytes:
+                raise YaraLimitError(
+                    f"Total YARA rule source size {total_source_bytes} exceeds max_total_source_bytes {self._limits.max_total_source_bytes}"
+                )
+            validated_files.append(fpath)
+
+        sources: dict[str, str] = {}
+        for idx, fpath in enumerate(validated_files):
             sources[f"ns_{idx}_{fpath.stem}"] = fpath.read_text(encoding="utf-8", errors="replace")
 
         try:

@@ -55,6 +55,11 @@ def _parse_eprocess_buf(
         if len(buf) >= layout.eprocess_vad_root + 8
         else 0
     )
+    exit_time = (
+        struct.unpack_from("<Q", buf, layout.eprocess_exit_time)[0]
+        if len(buf) >= layout.eprocess_exit_time + 8
+        else 0
+    )
 
     return {
         "pid": pid,
@@ -63,6 +68,8 @@ def _parse_eprocess_buf(
         "dtb": hex(dtb),
         "peb_va": peb_va,
         "vad_root_va": vad_root_va,
+        "exit_time": exit_time,
+        "exited": bool(exit_time != 0),
         "va": va,
         "source": source,
     }
@@ -190,16 +197,20 @@ class WindowsProcessExtractor(BaseExtractor):
                         processes.append(parsed)
 
                     if pid not in list_walk_pids:
-                        dkom_anomalies.append(
-                            {
-                                "pid": pid,
-                                "name": parsed["name"],
-                                "dtb": parsed["dtb"],
-                                "phys_offset": eproc_gpa,
-                                "technique": "eprocess_unlinking",
-                                "severity": "HIGH",
-                            }
-                        )
+                        if parsed["exit_time"] != 0:
+                            parsed["status"] = "exited_handle_retained"
+                        else:
+                            parsed["status"] = "dkom_unlinked"
+                            dkom_anomalies.append(
+                                {
+                                    "pid": pid,
+                                    "name": parsed["name"],
+                                    "dtb": parsed["dtb"],
+                                    "phys_offset": eproc_gpa,
+                                    "technique": "eprocess_unlinking",
+                                    "severity": "HIGH",
+                                }
+                            )
                     break
 
         if hasattr(backend, "cache_processes"):

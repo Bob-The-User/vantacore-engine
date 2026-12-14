@@ -59,6 +59,9 @@ class LinuxModulesExtractor(BaseExtractor):
         "cisco_nxos",
         "paloalto_panos",
         "ivanti_pulsesecure",
+        "sonicwall_sma",
+        "fortinet_fortios",
+        "f5_bigip",
     ]
     dependencies: list[str] = []
 

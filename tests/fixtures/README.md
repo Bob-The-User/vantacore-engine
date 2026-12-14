@@ -6,6 +6,12 @@ This directory contains mock binary files used to test VantaCore Engine:
 - `mock_raw_dram.bin`: A 16MB raw flat binary DRAM image containing synthetic pointers.
 - `mock_cisco_ios.bin`: A 1MB flat binary memory image containing embedded Cisco IOS banners.
 - `mock_cisco_asa_lina.bin`: A mock ELF64 core dump of Cisco ASA's `lina` process, including a PT_NOTE header, NT_PRPSINFO notes, and Cisco ASA version strings.
+- `mock_sonicwall_sma.bin`: A mock ELF64 dump for SonicWall SMA 100 (`SMAS` session struct, `SMAC` config struct, `ldap_bind_pw=`, and persistence/OVERSTEP tampering indicators).
+- `mock_fortinet_fortios.bin`: A mock ELF64 dump for Fortinet FortiOS 7.4 (`FGSS` session struct, `FGPL` policy/admin structs, `SVPNCOOKIE`, and `psksecret`).
+- `mock_f5_bigip.bin`: A mock ELF64 dump for F5 BIG-IP TMOS 17.1 (`F5TM` TMM/APM session struct, `MRHSession`, and `radius-secret`).
+- `mock_juniper_junos.bin`: A mock ELF64 dump for FreeBSD-derived Juniper Junos OS 23.2 (`JNSS` `flowd` session and `rpd` route structs, and `pre-shared-key`).
+- `mock_citrix_netscaler.bin`: A mock ELF64 dump for FreeBSD-derived Citrix NetScaler 14.1 (`NSAS` AAA session struct, `NSC_AAAC`, and `ldapBindDnPassword`).
+- `mock_generic_linux.bin`: A 128 KB raw Linux DRAM image containing `Linux version ` and `VMCOREINFO`/`OSRELEASE=` markers without appliance-specific signatures.
 
 ## Regeneration
 

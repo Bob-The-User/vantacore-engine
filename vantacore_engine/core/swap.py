@@ -158,6 +158,44 @@ class LinuxSwapReader:
 
         return candidates
 
+    @staticmethod
+    def decode_arm64_swap_pte_candidates(pte: int) -> list[tuple[int, int]]:
+        """Decode Linux AArch64 swap PTE encodings into ``(swp_type, swp_offset)`` candidates.
+
+        Supports Linux 5.x/6.x AArch64 (type ``[7:3]``, offset ``[57:8]``),
+        Linux 4.x legacy AArch64 (type ``[6:2]``, offset ``[57:12]``), and
+        synthetic compat layouts (type ``[5:1]``, offset ``[55:6]``).
+
+        Args:
+            pte: Raw 64-bit non-present page table entry value.
+
+        Returns:
+            Ordered list of unique ``(swp_type, swp_offset)`` candidates with
+            ``swp_offset > 0``.
+
+        """
+        if pte <= 0 or (pte & 1) == 1:
+            return []
+
+        candidates: list[tuple[int, int]] = []
+        seen: set[tuple[int, int]] = set()
+
+        def _add(swp_type: int, swp_offset: int) -> None:
+            if swp_offset > 0:
+                pair = (swp_type, swp_offset)
+                if pair not in seen:
+                    seen.add(pair)
+                    candidates.append(pair)
+
+        # Candidate 1: Linux 5.x/6.x AArch64 swap PTE
+        _add((pte >> 3) & 0x1F, (pte >> 8) & 0x3FFFFFFFFFFFF)
+        # Candidate 2: Linux 4.x / legacy AArch64 swap PTE
+        _add((pte >> 2) & 0x1F, (pte >> 12) & 0x3FFFFFFFFFFF)
+        # Candidate 3: compat fallback for legacy synthetic layouts
+        _add((pte >> 1) & 0x1F, (pte >> 6) & 0x3FFFFFFFFFFFF)
+
+        return candidates
+
     def read_swap_page(self, swp_type: int, swp_offset: int) -> Optional[bytes]:
         """Read a 4 KB page from the swap file at ``swp_offset``.
 

@@ -37,6 +37,10 @@ def _discover_extractors(
 ) -> list[BaseExtractor]:
     """Walk vantacore_engine.extractors package and instantiate all BaseExtractor subclasses.
 
+    Note that ``generic/yara`` (``YaraExtractor``) is intentionally opt-in and
+    only instantiated when ``yara_rules`` is provided, preserving deterministic
+    ``hops_consumed`` guarantees on standard scans.
+
     Args:
         include_secrets: Whether to configure extractors with secrets extraction enabled.
         yara_rules: Optional path to YARA rule file or directory.
@@ -280,6 +284,7 @@ def _cmd_detect(args: argparse.Namespace) -> None:
         "confidence": round(confidence, 3),
         "translation_backend": arch_name,
         "extractor_paths": detector.get_compatible_extractor_paths(),
+        "platform_metadata": detector.get_platform_metadata(),
         "encrypted": enc["likely_encrypted"],
     }
 

@@ -43,6 +43,7 @@ class ARM64TranslationBackend(TranslationBackend):
         self._kernel_base: int = 0xFFFF000000000000
         self._kaslr_slide: int = 0
         self._kpti_enabled: bool = False
+        self._warned_unsupported_va_bits: bool = False
         self._swap_reader: Optional[LinuxSwapReader] = None
         self._compressed_swap: Optional[CompressedSwapResolver] = None
 
@@ -127,6 +128,7 @@ class ARM64TranslationBackend(TranslationBackend):
         self._ttbr1_phys = 0
         self._kaslr_slide = 0
         self._kpti_enabled = False
+        self._warned_unsupported_va_bits = False
 
         marker_found = self._scan_tcr_marker()
         if not marker_found:
@@ -332,7 +334,17 @@ class ARM64TranslationBackend(TranslationBackend):
         stride = page_shift - 3
         addr_mask = 0x0000FFFFFFFFFFFF & ~(granule - 1)
 
-        start_level = 3
+        if page_shift + stride * 4 < self._va_bits:
+            if not self._warned_unsupported_va_bits:
+                logger.warning(
+                    "ARM64TranslationBackend: granule=%d with va_bits=%d requires non-LPA2 5-level paging, which is unsupported.",
+                    granule,
+                    self._va_bits,
+                )
+                self._warned_unsupported_va_bits = True
+            return None, 0
+
+        start_level = 0
         for level_cand in (3, 2, 1, 0):
             if page_shift + stride * (4 - level_cand) >= self._va_bits:
                 start_level = level_cand
@@ -434,7 +446,7 @@ class ARM64TranslationBackend(TranslationBackend):
             if phys is None:
                 swap_bytes: Optional[bytes] = None
                 if raw_pte != 0:
-                    for swp_type, swp_offset in LinuxSwapReader.decode_x86_64_swap_pte_candidates(
+                    for swp_type, swp_offset in LinuxSwapReader.decode_arm64_swap_pte_candidates(
                         raw_pte
                     ):
                         cand: Optional[bytes] = None

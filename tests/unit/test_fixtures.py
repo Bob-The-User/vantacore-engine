@@ -10,9 +10,9 @@ FIXTURES_DIR = Path(__file__).parent.parent / "fixtures"
 
 
 def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
-    """Verify that all twenty-four binary fixture files exist."""
+    """Verify that all thirty binary fixture files exist."""
     bin_files = list(FIXTURES_DIR.glob("*.bin"))
-    assert len(bin_files) == 24, f"Found {len(bin_files)} .bin files, expected 24"
+    assert len(bin_files) == 30, f"Found {len(bin_files)} .bin files, expected 30"
 
     expected_files = {
         "mock_elf_core_x86_64.bin",
@@ -39,6 +39,12 @@ def test_all_fixture_files_exist(dump_path: Callable[[str], Path]) -> None:
         "mock_windows_crashdump.bin",
         "mock_hypervisor_ept.bin",
         "mock_hypervisor_npt.bin",
+        "mock_sonicwall_sma.bin",
+        "mock_fortinet_fortios.bin",
+        "mock_f5_bigip.bin",
+        "mock_juniper_junos.bin",
+        "mock_citrix_netscaler.bin",
+        "mock_generic_linux.bin",
     }
     actual_names = {f.name for f in bin_files}
     assert actual_names == expected_files
@@ -71,6 +77,12 @@ def test_fixture_files_nonempty(dump_path: Callable[[str], Path]) -> None:
         "mock_windows_crashdump.bin",
         "mock_hypervisor_ept.bin",
         "mock_hypervisor_npt.bin",
+        "mock_sonicwall_sma.bin",
+        "mock_fortinet_fortios.bin",
+        "mock_f5_bigip.bin",
+        "mock_juniper_junos.bin",
+        "mock_citrix_netscaler.bin",
+        "mock_generic_linux.bin",
     ]:
         path = dump_path(filename)
         assert path.exists()
@@ -171,6 +183,12 @@ def test_fixture_generator_is_deterministic() -> None:
         "mock_windows_crashdump.bin",
         "mock_hypervisor_ept.bin",
         "mock_hypervisor_npt.bin",
+        "mock_sonicwall_sma.bin",
+        "mock_fortinet_fortios.bin",
+        "mock_f5_bigip.bin",
+        "mock_juniper_junos.bin",
+        "mock_citrix_netscaler.bin",
+        "mock_generic_linux.bin",
     ]
 
     # Helper function to compute hashes

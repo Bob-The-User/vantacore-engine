@@ -34,6 +34,11 @@ nav:
     - Appliance Forensics: user-guide/appliance-forensics.md
     - Palo Alto PAN-OS: user-guide/paloalto-panos.md
     - Ivanti Pulse Secure: user-guide/ivanti-pulsesecure.md
+    - SonicWall SMA: user-guide/sonicwall-sma.md
+    - Fortinet FortiOS: user-guide/fortinet-fortios.md
+    - F5 BIG-IP: user-guide/f5-bigip.md
+    - Juniper Junos: user-guide/juniper-junos.md
+    - Citrix NetScaler: user-guide/citrix-netscaler.md
     - Cisco FTD & NX-OS: user-guide/cisco-ftd-nxos.md
     - Windows x64 Analysis: user-guide/windows-analysis.md
     - ARM64 & Hypervisor: user-guide/arm64-analysis.md

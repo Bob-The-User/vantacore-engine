@@ -55,11 +55,15 @@ class LinuxNetworkExtractor(BaseExtractor):
     name = "linux/network"
     compatible_platforms = [
         "linux",
+        "arm64_linux",
         "cisco_iosxe",
         "cisco_ftd",
         "cisco_nxos",
         "paloalto_panos",
         "ivanti_pulsesecure",
+        "sonicwall_sma",
+        "fortinet_fortios",
+        "f5_bigip",
     ]
     dependencies = ["linux/process"]
 

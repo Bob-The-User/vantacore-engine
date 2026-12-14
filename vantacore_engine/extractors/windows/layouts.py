@@ -22,6 +22,7 @@ class WindowsStructLayout:
     eprocess_vad_root: int
     kprocess_dtb: int
     kprocess_user_dtb: int
+    eprocess_exit_time: int
 
 
 _WIN10_1903_22H2 = WindowsStructLayout(
@@ -34,6 +35,7 @@ _WIN10_1903_22H2 = WindowsStructLayout(
     eprocess_vad_root=0x7D8,
     kprocess_dtb=0x28,
     kprocess_user_dtb=0x280,
+    eprocess_exit_time=0x780,
 )
 
 _WIN11_22H2_24H2 = WindowsStructLayout(
@@ -46,6 +48,7 @@ _WIN11_22H2_24H2 = WindowsStructLayout(
     eprocess_vad_root=0x7D8,
     kprocess_dtb=0x28,
     kprocess_user_dtb=0x388,
+    eprocess_exit_time=0x780,
 )
 
 _WINSERVER_2019_2022 = WindowsStructLayout(
@@ -58,6 +61,7 @@ _WINSERVER_2019_2022 = WindowsStructLayout(
     eprocess_vad_root=0x658,
     kprocess_dtb=0x28,
     kprocess_user_dtb=0x280,
+    eprocess_exit_time=0x600,
 )
 
 

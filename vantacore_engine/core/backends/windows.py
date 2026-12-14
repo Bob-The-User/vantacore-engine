@@ -9,6 +9,7 @@ from vantacore_engine.core.translation_base import (
     PageFaultError,
     TranslationBackend,
 )
+from vantacore_engine.extractors.windows.layouts import select_windows_layout
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +218,21 @@ class WindowsTranslationBackend(TranslationBackend):
                     continue
                 byte_len = page_count * 4096
                 if byte_len > self._file_size - file_cursor:
-                    continue
+                    avail_pages = max(0, (self._file_size - file_cursor) // 4096)
+                    if avail_pages > 0:
+                        gpa_start = base_page * 4096
+                        gpa_end = (base_page + avail_pages) * 4096
+                        self._runs.append((gpa_start, gpa_end, file_cursor))
+                        file_cursor += avail_pages * 4096
+                        if gpa_end > self._max_gpa:
+                            self._max_gpa = gpa_end
+                    logger.warning(
+                        "Truncated PAGEDU64 dump at run %d: requested %d pages, %d pages available in file.",
+                        idx,
+                        page_count,
+                        avail_pages,
+                    )
+                    break
 
                 gpa_start = base_page * 4096
                 gpa_end = (base_page + page_count) * 4096
@@ -337,20 +352,26 @@ class WindowsTranslationBackend(TranslationBackend):
 
     def _detect_kva_shadow(self) -> None:
         """Detect KVA Shadow (Meltdown mitigation) via UserDirectoryTableBase on EPROCESS."""
+        layout = select_windows_layout(self._os_build if self._os_build > 0 else 19045)
+        min_size = max(layout.eprocess_pid + 8, layout.kprocess_user_dtb + 8)
+        udtb_offsets = tuple(dict.fromkeys((layout.kprocess_user_dtb, 0x280, 0x388)))
+
         hits = self.scan_pool_tags({b"Proc"}, max_hops=1024)
         for payload_gpa, _tag, body_size in hits:
             for obj_off in (0x00, 0x30):
-                if body_size - obj_off < 0x5C0:
+                if body_size - obj_off < min_size:
                     continue
                 eproc_gpa = payload_gpa + obj_off
                 dtb = self._read_phys_u64(eproc_gpa + 0x28) & 0xFFFFFFFFFFFFF000
                 if dtb == 0 or dtb >= self._max_gpa:
                     continue
                 if self._system_dtb == 0:
-                    pid = self._read_phys_u64(eproc_gpa + 0x440)
+                    pid = self._read_phys_u64(eproc_gpa + layout.eprocess_pid)
+                    if pid != 4 and self._os_build == 0 and layout.eprocess_pid != 0x2E0:
+                        pid = self._read_phys_u64(eproc_gpa + 0x2E0)
                     if pid == 4:
                         self._system_dtb = dtb
-                for udtb_off in (0x280, 0x388):
+                for udtb_off in udtb_offsets:
                     udtb = self._read_phys_u64(eproc_gpa + udtb_off) & 0xFFFFFFFFFFFFF000
                     if udtb != 0 and udtb != dtb and udtb < self._max_gpa:
                         self._kva_shadow_enabled = True

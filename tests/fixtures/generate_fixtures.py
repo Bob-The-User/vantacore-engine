@@ -1224,6 +1224,187 @@ def generate_hypervisor_npt() -> None:
     print(f"Generated {out_path.name} ({len(buf)} bytes)")
 
 
+def generate_sonicwall_sma() -> None:
+    """Generate mock_sonicwall_sma.bin (ELF64 with SonicWall SMA 100 structs, secrets, anomalies)."""
+    buf = _make_elf64_with_pt_load(512 * 1024, 0x600000, 0x1000, 0x8000)
+    banner = b"SonicWall SMA 100 10.2.1\x00/etc/EasyAccess/\x00NetExtender\x00persist.db\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # SMAS struct at phys 0x2000 (VA 0x601000)
+    struct.pack_into("<III", buf, 0x2000, 0x534D4153, 1700004000, 1700004120)
+    buf[0x200C:0x2010] = bytes([198, 51, 100, 88])
+    buf[0x2010:0x2014] = bytes([10, 200, 0, 10])
+    buf[0x2014:0x2018] = b"jdoe"
+    buf[0x2028:0x2030] = b"CorpLDAP"
+    buf[0x2040:0x204D] = b"SWAP_TOK_0001"
+    buf[0x2060:0x206B] = b"NetExtender"
+    buf[0x2070:0x2090] = bytes(range(1, 33))
+    struct.pack_into("<Q", buf, 0x2090, 0)
+
+    # SMAC struct at phys 0x2200 (VA 0x601200)
+    struct.pack_into("<IBB", buf, 0x2200, 0x534D4143, 2, 1)
+    buf[0x2208:0x2210] = b"corp-rdp"
+    buf[0x2228:0x223E] = b"rdp://10.10.10.50:3389"
+    buf[0x2258:0x2263] = b"Engineering"
+    struct.pack_into("<Q", buf, 0x2278, 0)
+
+    tail = b"ldap_bind_pw=SmaBindSecret2026!\x00/etc/ld.so.preload\x00/cgi-bin/handleSql\x00OVERSTEP\x00"
+    buf[0x2400 : 0x2400 + len(tail)] = tail
+
+    out_path = FIXTURES_DIR / "mock_sonicwall_sma.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_fortinet_fortios() -> None:
+    """Generate mock_fortinet_fortios.bin (ELF64 with FortiOS 7.4 structs and secrets)."""
+    buf = _make_elf64_with_pt_load(512 * 1024, 0x600000, 0x1000, 0x8000)
+    banner = b"FortiOS v7.4.3\x00FortiGate\x00/data/config/sys_global.conf\x00sslvpnd\x00ipsengine\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # FGSS struct at phys 0x2000 (VA 0x601000)
+    struct.pack_into("<IIBB", buf, 0x2000, 0x46475353, 1700005000, 1, 6)
+    struct.pack_into(">H", buf, 0x200A, 54321)
+    buf[0x200C:0x2010] = bytes([203, 0, 113, 40])
+    buf[0x2010:0x2014] = bytes([198, 51, 100, 1])
+    struct.pack_into(">H", buf, 0x2014, 443)
+    buf[0x2018:0x2020] = b"fgt_user"
+    buf[0x2030:0x2040] = b"SVPN_COOKIE_7401"
+    buf[0x2050:0x2054] = b"root"
+    buf[0x2060:0x2080] = bytes(range(10, 42))
+    struct.pack_into("<Q", buf, 0x2080, 0)
+
+    # FGPL policy at phys 0x2200 (VA 0x601200) -> next_va 0x601300
+    struct.pack_into("<IIBB", buf, 0x2200, 0x4647504C, 10, 1, 1)
+    buf[0x220C:0x2218] = b"allow-sslvpn"
+    buf[0x2220:0x2228] = b"ssl.root"
+    buf[0x2230:0x2235] = b"port1"
+    buf[0x2240:0x224B] = b"SSLVPN_ADDR"
+    buf[0x2258:0x2260] = b"CORP_NET"
+    buf[0x2270:0x2275] = b"HTTPS"
+    struct.pack_into("<Q", buf, 0x2278, 0x601300)
+
+    # FGPL admin at phys 0x2300 (VA 0x601300)
+    struct.pack_into("<IIBB", buf, 0x2300, 0x4647504C, 1, 1, 2)
+    buf[0x230C:0x2314] = b"secadmin"
+    buf[0x2320:0x232B] = b"super_admin"
+    buf[0x2330:0x233A] = b"10.0.0.0/8"
+    buf[0x2340:0x2344] = b"root"
+    struct.pack_into("<Q", buf, 0x2378, 0)
+
+    secret_line = b"psksecret FgtPskSecret99\x00"
+    buf[0x2500 : 0x2500 + len(secret_line)] = secret_line
+
+    out_path = FIXTURES_DIR / "mock_fortinet_fortios.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_f5_bigip() -> None:
+    """Generate mock_f5_bigip.bin (ELF64 with F5 BIG-IP TMOS 17.1 structs and secrets)."""
+    buf = _make_elf64_with_pt_load(512 * 1024, 0x600000, 0x1000, 0x8000)
+    banner = b"BIG-IP 17.1.1\x00F5 Networks\x00/config/bigip.conf\x00tmm\x00apmd\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # F5TM struct at phys 0x2000 (VA 0x601000)
+    struct.pack_into("<IIBB", buf, 0x2000, 0x4635544D, 1700006000, 2, 6)
+    struct.pack_into(">H", buf, 0x200A, 44556)
+    buf[0x200C:0x2010] = bytes([198, 51, 100, 55])
+    buf[0x2010:0x2014] = bytes([192, 0, 2, 10])
+    struct.pack_into(">H", buf, 0x2014, 443)
+    buf[0x2018:0x2021] = b"apm_alice"
+    buf[0x2030:0x203E] = b"/Common/vs_vpn"
+    buf[0x2048:0x2055] = b"MRH_SESS_1711"
+    buf[0x2068:0x2088] = bytes(range(20, 52))
+    struct.pack_into("<Q", buf, 0x2088, 0)
+
+    secret_line = b"radius-secret F5RadSecret77\x00"
+    buf[0x2400 : 0x2400 + len(secret_line)] = secret_line
+
+    out_path = FIXTURES_DIR / "mock_f5_bigip.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_juniper_junos() -> None:
+    """Generate mock_juniper_junos.bin (ELF64 with Junos 23.2 flowd/rpd structs and secrets)."""
+    buf = _make_elf64_with_pt_load(512 * 1024, 0x600000, 0x1000, 0x8000)
+    banner = b"JUNOS 23.2R1\x00/config/juniper.conf\x00flowd\x00rpd\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # JNSS flowd_session at phys 0x2000 (VA 0x601000) -> next_va 0x601200
+    struct.pack_into("<IIBB", buf, 0x2000, 0x4A4E5353, 1700007000, 1, 6)
+    struct.pack_into(">H", buf, 0x200A, 51111)
+    buf[0x200C:0x2010] = bytes([10, 10, 1, 5])
+    buf[0x2010:0x2014] = bytes([203, 0, 113, 5])
+    struct.pack_into(">H", buf, 0x2014, 443)
+    buf[0x2018:0x201D] = b"trust"
+    buf[0x2028:0x202F] = b"untrust"
+    buf[0x2038:0x2047] = b"permit-outbound"
+    buf[0x2050:0x2070] = bytes(range(30, 62))
+    struct.pack_into("<Q", buf, 0x2080, 0x601200)
+
+    # JNSS rpd_route at phys 0x2200 (VA 0x601200)
+    struct.pack_into("<IIBB", buf, 0x2200, 0x4A4E5353, 1700007001, 2, 2)
+    struct.pack_into(">H", buf, 0x220A, 0)
+    buf[0x220C:0x2210] = bytes([10, 20, 0, 0])
+    buf[0x2210:0x2214] = bytes([192, 168, 1, 1])
+    struct.pack_into(">H", buf, 0x2214, 16)
+    buf[0x2218:0x2222] = b"ge-0/0/0.0"
+    buf[0x2228:0x222E] = b"inet.0"
+    buf[0x2238:0x2242] = b"bgp-import"
+    struct.pack_into("<Q", buf, 0x2280, 0)
+
+    secret_line = b"pre-shared-key JunosIkePsk88\x00"
+    buf[0x2400 : 0x2400 + len(secret_line)] = secret_line
+
+    out_path = FIXTURES_DIR / "mock_juniper_junos.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_citrix_netscaler() -> None:
+    """Generate mock_citrix_netscaler.bin (ELF64 with Citrix NetScaler 14.1 structs and secrets)."""
+    buf = _make_elf64_with_pt_load(512 * 1024, 0x600000, 0x1000, 0x8000)
+    banner = b"NetScaler NS14.1\x00Citrix ADC\x00/nsconfig/ns.conf\x00nsppe\x00aaad\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # NSAS struct at phys 0x2000 (VA 0x601000)
+    struct.pack_into("<III", buf, 0x2000, 0x4E534153, 1700008000, 1700008050)
+    buf[0x200C:0x2010] = bytes([198, 51, 100, 99])
+    buf[0x2010:0x2014] = bytes([10, 50, 0, 25])
+    buf[0x2014:0x201A] = b"ns_bob"
+    buf[0x2028:0x2033] = b"gw_vpn_vsrv"
+    buf[0x2040:0x2050] = b"NSC_AAAC_TOK_141"
+    buf[0x2060:0x206D] = b"Citrix-Admins"
+    buf[0x2070:0x2090] = bytes(range(40, 72))
+    struct.pack_into("<Q", buf, 0x2090, 0)
+
+    secret_line = b"ldapBindDnPassword CitrixBindPw55\x00"
+    buf[0x2400 : 0x2400 + len(secret_line)] = secret_line
+
+    out_path = FIXTURES_DIR / "mock_citrix_netscaler.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_generic_linux() -> None:
+    """Generate mock_generic_linux.bin (128 KB raw DRAM with Linux kernel banner and VMCOREINFO)."""
+    buf = bytearray(128 * 1024)
+    banner = b"Linux version 6.6.14-generic (gcc 13.2.0)\x00VMCOREINFO\x00OSRELEASE=6.6.14-generic\x00"
+    buf[0x200 : 0x200 + len(banner)] = banner
+
+    out_path = FIXTURES_DIR / "mock_generic_linux.bin"
+    out_path.write_bytes(bytes(buf))
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
 def generate_all() -> None:
     """Generate all mock binary test fixtures."""
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -1251,6 +1432,12 @@ def generate_all() -> None:
     generate_windows_crashdump()
     generate_hypervisor_ept()
     generate_hypervisor_npt()
+    generate_sonicwall_sma()
+    generate_fortinet_fortios()
+    generate_f5_bigip()
+    generate_juniper_junos()
+    generate_citrix_netscaler()
+    generate_generic_linux()
 
 
 if __name__ == "__main__":

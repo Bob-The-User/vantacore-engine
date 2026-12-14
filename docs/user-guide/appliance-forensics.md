@@ -31,4 +31,9 @@ Cisco IOS-XE runs the IOS daemon (`IOSd`) on top of a hardened Linux kernel.
 
 - [Palo Alto PAN-OS](paloalto-panos.md) — Data-plane sessions, compiled security policies, and buffered threat logs.
 - [Ivanti Pulse Secure](ivanti-pulsesecure.md) — SSL VPN `DSID` sessions, AES-256 session keys, and LDAP/RADIUS bind secrets.
+- [SonicWall SMA](sonicwall-sma.md) — EasyAccess `swap_token` sessions, bookmarks, and persistence/OVERSTEP tampering anomalies.
+- [Fortinet FortiOS](fortinet-fortios.md) — `sslvpnd`/`SVPNCOOKIE` sessions, compiled policies, and admin accounts.
+- [F5 BIG-IP](f5-bigip.md) — TMM/APM `MRHSession` flows and RADIUS secret extraction.
+- [Juniper Junos](juniper-junos.md) — FreeBSD-derived `flowd` sessions, `rpd` routes, and `kmd` secrets.
+- [Citrix NetScaler](citrix-netscaler.md) — FreeBSD-derived `nsppe`/`aaad` sessions and `NSC_AAAC`/`NSC_TMAS` tokens.
 - [Cisco FTD & NX-OS](cisco-ftd-nxos.md) — Snort 3 IPS rules, data-plane `ftd_flow_t` verdicts, and NX-OS administrative artifacts.
