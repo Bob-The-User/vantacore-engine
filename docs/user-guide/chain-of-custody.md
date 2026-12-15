@@ -19,5 +19,11 @@ Every action taken during a scan is recorded sequentially in a JSON Lines audit 
 {"event": "extractor_completed", "extractor": "cisco/asa/conn_table", "timestamp": "2026-08-17T12:00:02Z", "prev_hash": "a1b2c3..."}
 ```
 
-- **Hash Chaining**: Each audit entry includes the SHA-256 hash of the preceding entry, forming a tamper-evident cryptographic chain.
-- **Audit Verification**: Any post-investigation alteration of the audit log breaks the cryptographic hash chain.
+- **HMAC-SHA256 Chaining**: Each audit entry includes an HMAC-SHA256 tag derived from the target dump's SHA-256 digest and chained with the previous record's HMAC (`_prev_hmac`). Resuming/appending to an existing log automatically validates matching `dump_hash` and continues the chain.
+- **Audit Verification (`vantacore verify --audit-log`)**: Verify both the dump file hash and the complete `vantacore_audit.jsonl` HMAC chain in one command:
+
+```bash
+vantacore verify /evidence/host01.lime --audit-log ./vantacore_output_a1b2c3d4/vantacore_audit.jsonl
+```
+
+If any line is altered, reordered, truncated, or belongs to a different dump SHA-256, `ForensicAuditTrail.verify_chain()` fails immediately, reports `first_invalid_line`, and `vantacore verify` exits with code `1`.

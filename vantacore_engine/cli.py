@@ -1,6 +1,7 @@
 """CLI entry point and command implementation for VantaCore Engine."""
 
 import argparse
+from collections import deque
 import hashlib
 import importlib
 import inspect
@@ -104,14 +105,69 @@ def _cmd_scan(args: argparse.Namespace) -> None:
         print("Error: Path to memory dump file is required for scan.", file=sys.stderr)
         sys.exit(1)
 
+    yara_rules = getattr(args, "yara_rules", None)
+    yara_timeout = getattr(args, "yara_timeout", 30)
+    include_secrets = getattr(args, "include_secrets", False)
+    platform_override = getattr(args, "platform", None)
+    extractors_arg = getattr(args, "extractors", None)
+    skip_extractors_arg = getattr(args, "skip_extractors", None)
+
+    registry = PlatformDetectorRegistry()
+    if platform_override is not None:
+        valid_platforms = sorted(set(registry.list_registered()))
+        if platform_override not in valid_platforms:
+            print(
+                f"Error: Unknown platform '{platform_override}'. Valid options: {', '.join(valid_platforms)}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    all_extractors = _discover_extractors(
+        include_secrets=include_secrets,
+        yara_rules=yara_rules,
+        yara_timeout=yara_timeout,
+    )
+    extractor_map = {e.name: e for e in all_extractors}
+    skip_set = (
+        {s.strip() for s in skip_extractors_arg.split(",") if s.strip()}
+        if skip_extractors_arg
+        else set()
+    )
+
+    if extractors_arg is not None:
+        requested = [s.strip() for s in extractors_arg.split(",") if s.strip()]
+        unknown = [name for name in requested if name not in extractor_map]
+        if not requested or unknown:
+            valid_ext = ", ".join(sorted(extractor_map))
+            print(
+                f"Error: Unknown extractor(s): {', '.join(unknown or ['<empty>'])}. Valid options: {valid_ext}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        selected_names: set[str] = set()
+        dep_queue: deque[str] = deque(requested)
+        while dep_queue:
+            cur = dep_queue.popleft()
+            if cur in selected_names or cur in skip_set:
+                continue
+            selected_names.add(cur)
+            ext_obj = extractor_map.get(cur)
+            if ext_obj is not None:
+                for dep in ext_obj.dependencies:
+                    if dep not in selected_names and dep not in skip_set:
+                        dep_queue.append(dep)
+        selected_extractors = [
+            e for e in all_extractors if e.name in selected_names and e.name not in skip_set
+        ]
+    else:
+        selected_extractors = [e for e in all_extractors if e.name not in skip_set]
+
     try:
         fh = open(args.dump, "rb")
     except (FileNotFoundError, PermissionError, OSError) as err:
         print(f"Error opening dump file: {err}", file=sys.stderr)
         sys.exit(1)
 
-    yara_rules = getattr(args, "yara_rules", None)
-    yara_timeout = getattr(args, "yara_timeout", 30)
     if yara_rules is not None:
         try:
             SafeYaraScanner(yara_rules, YaraResourceLimits(timeout_seconds=yara_timeout))
@@ -140,18 +196,21 @@ def _cmd_scan(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
 
-        registry = PlatformDetectorRegistry()
-        fh.seek(0)
-        detector = registry.detect(fh, file_size)
-
-        if detector is None:
-            detector = GenericFlatDetector()
-            confidence = 0.1
+        if platform_override is not None:
+            platform_name = platform_override
+            confidence = 1.0
         else:
             fh.seek(0)
-            confidence = detector.detect(fh, file_size)
+            detector = registry.detect(fh, file_size)
 
-        platform_name = detector.platform_name()
+            if detector is None:
+                detector = GenericFlatDetector()
+                confidence = 0.1
+            else:
+                fh.seek(0)
+                confidence = detector.detect(fh, file_size)
+
+            platform_name = detector.platform_name()
 
         arch_detector = ArchitectureDetector()
         fh.seek(0)
@@ -182,16 +241,27 @@ def _cmd_scan(args: argparse.Namespace) -> None:
             architecture=arch_name,
         )
 
-        include_secrets = getattr(args, "include_secrets", False)
-        all_extractors = _discover_extractors(
-            include_secrets=include_secrets,
-            yara_rules=yara_rules,
-            yara_timeout=yara_timeout,
+        dag_executor = ExtractorDAGExecutor(selected_extractors, platform_name)
+
+        raw_timeout = getattr(args, "timeout", None)
+        timeout_seconds: Optional[float] = (
+            float(raw_timeout) if raw_timeout is not None and float(raw_timeout) > 0 else None
         )
-        dag_executor = ExtractorDAGExecutor(all_extractors, platform_name)
+
+        def _stderr_progress(name: str, idx: int, total: int, status: str) -> None:
+            if status == "starting":
+                print(f"[{idx}/{total}] Running {name}...", file=sys.stderr)
+            elif status in ("failed", "skipped"):
+                print(f"[{idx}/{total}] {status.capitalize()} {name}", file=sys.stderr)
 
         fh.seek(0)
-        result = dag_executor.execute(backend, fh, output_dir)
+        result = dag_executor.execute(
+            backend,
+            fh,
+            output_dir,
+            timeout_seconds=timeout_seconds,
+            progress_callback=_stderr_progress,
+        )
 
         audit.record(
             ForensicAuditTrail.SCAN_COMPLETED,
@@ -336,10 +406,9 @@ def _cmd_verify(args: argparse.Namespace) -> None:
         elf_valid = False
         try:
             fh.seek(0)
-            magic = fh.read(4)
-            if magic == b"\x7fELF":
-                fh.seek(0)
-                InputValidator.validate_elf_header(fh)
+            hdr_bytes = fh.read(64)
+            if hdr_bytes[:4] == b"\x7fELF":
+                InputValidator.validate_elf_header(hdr_bytes)
                 elf_valid = True
         except Exception:
             elf_valid = False
@@ -368,7 +437,7 @@ def _cmd_verify(args: argparse.Namespace) -> None:
             backend.close()
         fh.close()
 
-    result = {
+    result: dict[str, Any] = {
         "sha256": sha256,
         "file_size": file_size,
         "elf_valid": elf_valid,
@@ -377,6 +446,12 @@ def _cmd_verify(args: argparse.Namespace) -> None:
         "architecture": arch_name,
         "encrypted": enc["likely_encrypted"],
     }
+
+    audit_log = getattr(args, "audit_log", None)
+    chain_result: dict[str, Any] | None = None
+    if audit_log is not None:
+        chain_result = ForensicAuditTrail.verify_chain(audit_log, sha256)
+        result["audit_chain"] = chain_result
 
     if getattr(args, "json_output", False):
         print(json.dumps(result, indent=2))
@@ -391,8 +466,18 @@ def _cmd_verify(args: argparse.Namespace) -> None:
         table.add_row("Platform", f"{platform_name} (confidence: {confidence:.2f})")
         table.add_row("Architecture", arch_name)
         table.add_row("Likely Encrypted", str(enc["likely_encrypted"]))
+        if chain_result is not None:
+            if chain_result["valid"]:
+                status_text = f"VALID ({chain_result['records_verified']} records)"
+            else:
+                status_text = (
+                    f"INVALID (line {chain_result['first_invalid_line']}: {chain_result['error']})"
+                )
+            table.add_row("Audit Chain", status_text)
         console.print(table)
 
+    if chain_result is not None and not chain_result["valid"]:
+        sys.exit(1)
     sys.exit(0)
 
 
@@ -450,7 +535,25 @@ def main() -> None:
         help="Timeout in seconds for YARA scanning (default: 30)",
     )
     scan_parser.add_argument("--workers", type=int, default=None, help="Number of worker processes")
-    scan_parser.add_argument("--timeout", type=int, default=3600, help="Scan timeout in seconds")
+    scan_parser.add_argument("--timeout", type=float, default=3600, help="Scan timeout in seconds")
+    scan_parser.add_argument(
+        "--platform",
+        default=None,
+        dest="platform",
+        help="Override auto-detected platform name",
+    )
+    scan_parser.add_argument(
+        "--extractors",
+        default=None,
+        dest="extractors",
+        help="Comma-separated allowlist of extractor names to run (dependencies auto-included)",
+    )
+    scan_parser.add_argument(
+        "--skip-extractors",
+        default=None,
+        dest="skip_extractors",
+        help="Comma-separated denylist of extractor names to skip",
+    )
     scan_parser.set_defaults(func=_cmd_scan)
 
     detect_parser = subparsers.add_parser("detect", help="Detect network appliances")
@@ -462,6 +565,12 @@ def main() -> None:
 
     verify_parser = subparsers.add_parser("verify", help="Verify memory dump integrity")
     verify_parser.add_argument("dump", nargs="?", default=None, help="Path to memory dump file")
+    verify_parser.add_argument(
+        "--audit-log",
+        default=None,
+        dest="audit_log",
+        help="Optional path to vantacore_audit.jsonl to verify HMAC chain",
+    )
     verify_parser.add_argument(
         "--json", action="store_true", dest="json_output", help="Output as JSON"
     )

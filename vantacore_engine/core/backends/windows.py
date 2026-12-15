@@ -367,15 +367,18 @@ class WindowsTranslationBackend(TranslationBackend):
                     continue
                 if self._system_dtb == 0:
                     pid = self._read_phys_u64(eproc_gpa + layout.eprocess_pid)
-                    if pid != 4 and self._os_build == 0 and layout.eprocess_pid != 0x2E0:
+                    if pid != 4 and not self._is_crashdump and layout.eprocess_pid != 0x2E0:
                         pid = self._read_phys_u64(eproc_gpa + 0x2E0)
                     if pid == 4:
                         self._system_dtb = dtb
-                for udtb_off in udtb_offsets:
-                    udtb = self._read_phys_u64(eproc_gpa + udtb_off) & 0xFFFFFFFFFFFFF000
-                    if udtb != 0 and udtb != dtb and udtb < self._max_gpa:
-                        self._kva_shadow_enabled = True
-                        return
+                if not self._kva_shadow_enabled:
+                    for udtb_off in udtb_offsets:
+                        udtb = self._read_phys_u64(eproc_gpa + udtb_off) & 0xFFFFFFFFFFFFF000
+                        if udtb != 0 and udtb != dtb and udtb < self._max_gpa:
+                            self._kva_shadow_enabled = True
+                            break
+                if self._kva_shadow_enabled and self._system_dtb != 0:
+                    return
 
     def _walk_x64_with_pte(self, dtb: int, vaddr: int) -> tuple[Optional[int], int]:
         """Walk 4-level Windows x64 PML4 tables returning ``(gpa, raw_leaf_pte)``."""

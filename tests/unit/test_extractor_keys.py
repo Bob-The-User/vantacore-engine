@@ -55,7 +55,7 @@ def test_keys_extractor_hop_cap_truncation(caplog) -> None:
         def tell(self) -> int:
             return self._pos_val
 
-    fh = MockHugeStream(os.urandom(4096 * 10))
+    fh = MockHugeStream(os.urandom(4096) * 1024)
     res = ext.run(backend, fh, Path("/tmp"))
 
     assert "high_entropy_regions" in res

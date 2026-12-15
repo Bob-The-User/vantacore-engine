@@ -12,6 +12,25 @@ logger = logging.getLogger(__name__)
 _SCAN_LIMIT = 64 * 1024 * 1024
 _CHUNK_SIZE = 4 * 1024 * 1024
 _OVERLAP = 64
+_PRE_DELIMS = frozenset((0x00, 0x2F, 0x20, 0x09, 0x0A, 0x0D, 0x3A))
+_POST_DELIMS = frozenset((0x00, 0x2F, 0x20, 0x09, 0x0A, 0x0D, 0x3A, 0x2E, 0x2D))
+
+
+def _has_delimited_token(buf: bytes, token: bytes) -> bool:
+    """Return True if ``token`` appears in ``buf`` delimited by path/whitespace/NUL boundaries."""
+    pos = 0
+    tlen = len(token)
+    blen = len(buf)
+    while pos < blen:
+        idx = buf.find(token, pos)
+        if idx == -1:
+            return False
+        pre_ok = idx == 0 or buf[idx - 1] in _PRE_DELIMS
+        post_ok = idx + tlen == blen or buf[idx + tlen] in _POST_DELIMS
+        if pre_ok and post_ok:
+            return True
+        pos = idx + 1
+    return False
 
 
 class JuniperJunosDetector(BaseApplianceDetector):
@@ -67,12 +86,14 @@ class JuniperJunosDetector(BaseApplianceDetector):
             if not found_paths and (
                 b"/config/juniper.conf" in chunk
                 or b"junos-defaults" in chunk
-                or b"flowd" in chunk
+                or _has_delimited_token(chunk, b"flowd")
             ):
                 found_paths = True
 
             if not found_daemons and (
-                b"rpd" in chunk or b"mgd" in chunk or b"kmd" in chunk
+                _has_delimited_token(chunk, b"rpd")
+                or _has_delimited_token(chunk, b"mgd")
+                or _has_delimited_token(chunk, b"kmd")
             ):
                 found_daemons = True
 

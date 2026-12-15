@@ -4,6 +4,7 @@ import logging
 import struct
 from typing import BinaryIO, Optional
 
+from vantacore_engine.core.backends.phys_map import PhysicalMemoryMap
 from vantacore_engine.core.swap import CompressedSwapResolver, LinuxSwapReader
 from vantacore_engine.core.translation_base import (
     PageFaultError,
@@ -21,6 +22,8 @@ class X86_64TranslationBackend(TranslationBackend):
         """Initialize uninitialized x86_64 translation backend instance."""
         self._dump_handle: Optional[BinaryIO] = None
         self._file_size: int = 0
+        self._phys_map: Optional[PhysicalMemoryMap] = None
+        self._vmcoreinfo: dict[str, int] = {}
         self._kernel_base: int = 0xFFFF800000000000
         self._page_offset_base: int = 0xFFFF888000000000
         self._vmalloc_base: int = 0xFFFFC90000000000
@@ -41,20 +44,23 @@ class X86_64TranslationBackend(TranslationBackend):
             dump_handle: Open file-like handle to binary memory dump.
 
         Returns:
-            True if dump has x86_64 ELF headers or fits raw DRAM size threshold.
+            True if dump has x86_64 ELF headers, LiME header, or fits raw DRAM size threshold.
 
         """
         dump_handle.seek(0, 2)
         file_size = dump_handle.tell()
         dump_handle.seek(0)
 
-        data = dump_handle.read(20)
+        data = dump_handle.read(32)
         dump_handle.seek(0)
 
-        if len(data) >= 18 and data[0:4] == b"\x7fELF":
+        if len(data) >= 20 and data[0:4] == b"\x7fELF":
             is_64bit = data[4] == 2
             e_machine = struct.unpack_from("<H", data, 18)[0]
             return is_64bit and e_machine == 62
+
+        if PhysicalMemoryMap.is_lime_header(data):
+            return True
 
         return file_size >= 67108864
 
@@ -78,8 +84,16 @@ class X86_64TranslationBackend(TranslationBackend):
         self._file_size = dump_handle.tell()
         dump_handle.seek(0)
         self._kaslr_detected = False
+        self._detected_cr3_phys = 0
+        self._kernel_cr3 = 0
+        self._kpti_enabled = False
+        self._phys_base = 0
+        self._vmcoreinfo = {}
+        self._phys_map = PhysicalMemoryMap(dump_handle, self._file_size)
 
         self._scan_kaslr_base()
+        if self._detected_cr3_phys == 0:
+            self._heuristic_kernel_pgd_scan()
         self._scan_phys_base()
         self._detect_pml5(force_pml5)
         self._detect_kpti()
@@ -88,35 +102,105 @@ class X86_64TranslationBackend(TranslationBackend):
         self._compressed_swap = CompressedSwapResolver(dump_handle, self._file_size)
 
         logger.info(
-            "Initialized X86_64TranslationBackend (kernel_base: 0x%x, size: %d)",
+            "Initialized X86_64TranslationBackend (format=%s, kernel_base: 0x%x, size: %d)",
+            self._phys_map.format_name,
             self._kernel_base,
             self._file_size,
         )
 
+    def read_phys(self, phys_addr: int, length: int) -> Optional[bytes]:
+        """Read ``length`` bytes from physical address ``phys_addr`` via physical map.
+
+        Args:
+            phys_addr: Physical byte address.
+            length: Number of bytes to read.
+
+        Returns:
+            Read bytes or ``None`` if unmapped.
+
+        """
+        if self._phys_map is None:
+            return None
+        return self._phys_map.read_phys(phys_addr, length)
+
+    def get_vmcoreinfo(self) -> dict[str, int]:
+        """Return parsed ``VMCOREINFO`` kernel symbols and ``task_struct`` offsets.
+
+        Returns:
+            Copy of parsed ``VMCOREINFO`` integer metadata mapping.
+
+        """
+        return dict(self._vmcoreinfo)
+
+    def _heuristic_kernel_pgd_scan(self) -> None:
+        """Scan mapped physical runs (up to 64 MB) for a candidate kernel PML4 root."""
+        if self._phys_map is None:
+            return
+        scan_budget = 64 * 1024 * 1024
+        scanned = 0
+        chunk_bytes = 1024 * 1024
+
+        for run_start, run_end, _file_off in self._phys_map.runs:
+            if scanned >= scan_budget:
+                break
+            pos = (run_start + 0xFFF) & ~0xFFF
+            while pos + 0x1000 <= run_end and scanned < scan_budget:
+                to_read = min(chunk_bytes, run_end - pos, scan_budget - scanned)
+                to_read = (to_read // 0x1000) * 0x1000
+                if to_read <= 0:
+                    break
+                buf = self._phys_map.read_phys(pos, to_read)
+                if not buf:
+                    break
+                scanned += len(buf)
+                for page_off in range(0, len(buf), 0x1000):
+                    for idx in range(256, 512):
+                        entry = struct.unpack_from("<Q", buf, page_off + idx * 8)[0]
+                        if (entry & 0x1) != 0 and (entry & 0x80) == 0:
+                            target_phys = entry & 0x000FFFFFFFFFF000
+                            if target_phys != 0 and self._phys_map.has_phys_addr(target_phys):
+                                self._detected_cr3_phys = pos + page_off
+                                logger.info(
+                                    "Heuristic kernel PGD scan selected 0x%x",
+                                    self._detected_cr3_phys,
+                                )
+                                return
+                pos += len(buf)
+
     def _scan_kaslr_base(self) -> None:
         """Scan lower 2GB of physical memory for IDT descriptor to detect KASLR kernel base."""
-        if self._dump_handle is None:
+        if self._dump_handle is None or self._phys_map is None:
             return
 
-        scan_limit = min(2 * 1024 * 1024 * 1024, self._file_size)
-        offset = 0
+        scan_limit = 2 * 1024 * 1024 * 1024
+        scanned = 0
+        chunk_bytes = 1024 * 1024
         found = False
 
-        while offset < scan_limit:
-            self._dump_handle.seek(offset)
-            data = self._dump_handle.read(10)
-            if len(data) == 10:
-                limit = struct.unpack_from("<H", data, 0)[0]
-                if 0x0100 <= limit <= 0x0FFF:
-                    base = struct.unpack_from("<Q", data, 2)[0]
-                    if base >= 0xFFFF800000000000:
-                        self._kernel_base = base & ~0xFFF
-                        self._detected_cr3_phys = offset
-                        self._kaslr_detected = True
-                        logger.info("KASLR: kernel base detected at 0x%x", self._kernel_base)
-                        found = True
-                        break
-            offset += 0x1000
+        for run_start, run_end, _file_off in self._phys_map.runs:
+            if scanned >= scan_limit or found:
+                break
+            pos = (run_start + 0xFFF) & ~0xFFF
+            while pos < run_end and scanned < scan_limit:
+                to_read = min(chunk_bytes, run_end - pos, scan_limit - scanned)
+                data = self._phys_map.read_phys(pos, to_read)
+                if not data:
+                    break
+                scanned += len(data)
+                for off in range(0, len(data) - 9, 0x1000):
+                    limit = struct.unpack_from("<H", data, off)[0]
+                    if 0x0100 <= limit <= 0x0FFF:
+                        base = struct.unpack_from("<Q", data, off + 2)[0]
+                        if base >= 0xFFFF800000000000:
+                            self._kernel_base = base & ~0xFFF
+                            self._detected_cr3_phys = pos + off
+                            self._kaslr_detected = True
+                            logger.info("KASLR: kernel base detected at 0x%x", self._kernel_base)
+                            found = True
+                            break
+                if found:
+                    break
+                pos += len(data)
 
         if not found:
             logger.warning(
@@ -135,14 +219,9 @@ class X86_64TranslationBackend(TranslationBackend):
             Unsigned 64-bit integer, or 0 if offset is out of bounds or read fails.
 
         """
-        if self._dump_handle is None or phys_offset < 0 or phys_offset + 8 > self._file_size:
+        if self._phys_map is None:
             return 0
-
-        self._dump_handle.seek(phys_offset)
-        buf = self._dump_handle.read(8)
-        if len(buf) < 8:
-            return 0
-        return struct.unpack("<Q", buf)[0]
+        return self._phys_map.read_phys_u64(phys_offset)
 
     def _detect_pml5(self, force_pml5: bool = False) -> None:
         """Detect whether 5-level paging (PML5) is active or force it via flag.
@@ -156,23 +235,28 @@ class X86_64TranslationBackend(TranslationBackend):
             logger.info("PML5 forced by --force-pml5 flag")
             return
 
-        if self._dump_handle is None:
+        if self._dump_handle is None or self._phys_map is None:
             self._pml5_enabled = False
             return
 
-        scan_limit = min(2 * 1024 * 1024 * 1024, self._file_size)
+        scan_limit = 2 * 1024 * 1024 * 1024
         candidates_found = 0
         pages_checked = 0
-        offset = 0
+        scanned = 0
 
-        while offset < scan_limit and pages_checked < 256:
-            entry = self._read_phys_u64(offset + 511 * 8)
-            if entry & 1:
-                target_phys = entry & 0x000FFFFFFFFFF000
-                if 0 <= target_phys < self._file_size:
-                    candidates_found += 1
-            pages_checked += 1
-            offset += 0x1000
+        for run_start, run_end, _file_off in self._phys_map.runs:
+            if scanned >= scan_limit or pages_checked >= 256:
+                break
+            offset = (run_start + 0xFFF) & ~0xFFF
+            while offset + 0x1000 <= run_end and scanned < scan_limit and pages_checked < 256:
+                entry = self._read_phys_u64(offset + 511 * 8)
+                if entry & 1:
+                    target_phys = entry & 0x000FFFFFFFFFF000
+                    if self._phys_map.has_phys_addr(target_phys):
+                        candidates_found += 1
+                pages_checked += 1
+                offset += 0x1000
+                scanned += 0x1000
 
         if candidates_found >= 3:
             self._pml5_enabled = True
@@ -183,7 +267,7 @@ class X86_64TranslationBackend(TranslationBackend):
 
     def _walk_pml5_with_pte(self, cr3: int, vaddr: int) -> tuple[Optional[int], int]:
         """Perform 5-level PML5 walk returning ``(resolved_phys, raw_leaf_pte)``."""
-        if vaddr < 0 or vaddr >= (1 << 64):
+        if self._phys_map is None or vaddr < 0 or vaddr >= (1 << 64):
             return None, 0
 
         top_byte = (vaddr >> 56) & 0xFF
@@ -197,7 +281,7 @@ class X86_64TranslationBackend(TranslationBackend):
             return None, 0
 
         pml4_phys = entry & 0x000FFFFFFFFFF000
-        if pml4_phys >= self._file_size:
+        if not self._phys_map.has_phys_addr(pml4_phys):
             return None, 0
 
         return self._walk_pml4_with_pte(pml4_phys, vaddr)
@@ -276,21 +360,19 @@ class X86_64TranslationBackend(TranslationBackend):
                                 triplets_offset += 24
             pos = idx + 4
 
-        # 2. Kernel image header fallback: scan 2MB-aligned physical offsets up to min(4GB, _file_size)
-        scan_cap = min(4 * 1024 * 1024 * 1024, self._file_size)
-        offset = 0
-        while offset < scan_cap:
-            self._dump_handle.seek(offset)
-            hdr = self._dump_handle.read(4)
-            if len(hdr) == 4 and hdr[:2] == b"MZ" and hdr[2:4] == b"\x00\x00":
-                if offset + 0x3C + 4 <= self._file_size:
-                    self._dump_handle.seek(offset + 0x3C)
-                    pe_raw = self._dump_handle.read(4)
-                    if len(pe_raw) == 4:
-                        pe_offset = struct.unpack("<I", pe_raw)[0]
-                        if offset + pe_offset + 4 <= self._file_size:
-                            self._dump_handle.seek(offset + pe_offset)
-                            sig = self._dump_handle.read(4)
+        # 2. Kernel image header fallback: scan 2MB-aligned physical offsets up to 4GB
+        if self._phys_map is not None:
+            step = 2 * 1024 * 1024
+            scan_cap = 4 * 1024 * 1024 * 1024
+            for run_start, run_end, _file_off in self._phys_map.runs:
+                offset = ((run_start + step - 1) // step) * step
+                while offset < run_end and offset < scan_cap:
+                    hdr = self._phys_map.read_phys(offset, 4)
+                    if hdr is not None and hdr[:2] == b"MZ" and hdr[2:4] == b"\x00\x00":
+                        pe_raw = self._phys_map.read_phys(offset + 0x3C, 4)
+                        if pe_raw is not None:
+                            pe_offset = struct.unpack("<I", pe_raw)[0]
+                            sig = self._phys_map.read_phys(offset + pe_offset, 4)
                             if sig == b"PE\x00\x00":
                                 self._phys_base = offset
                                 logger.info(
@@ -298,7 +380,7 @@ class X86_64TranslationBackend(TranslationBackend):
                                     self._phys_base,
                                 )
                                 return
-            offset += 2 * 1024 * 1024
+                    offset += step
 
         self._phys_base = 0
         logger.warning(
@@ -358,6 +440,87 @@ class X86_64TranslationBackend(TranslationBackend):
             except ValueError:
                 return None
 
+    def _parse_vmcoreinfo_buffer(
+        self, buf: bytes, min_kernel_va: int, parsed_fields: set[str]
+    ) -> bool:
+        """Parse VMCOREINFO ELF note or raw VMCOREINFO text block from ``buf``."""
+        pos = 0
+        while pos < len(buf) - 16:
+            idx = buf.find(b"VMCOREINFO\x00", pos)
+            if idx == -1:
+                break
+
+            desc_text: Optional[str] = None
+            if idx >= 12 and idx % 4 == 0:
+                namesz, descsz, _note_type = struct.unpack_from("<III", buf, idx - 12)
+                desc_start = idx + 12
+                if namesz == 11 and 0 < descsz <= 65536 and desc_start + descsz <= len(buf):
+                    desc_text = buf[desc_start : desc_start + descsz].decode(
+                        "latin-1", errors="ignore"
+                    )
+
+            if desc_text is None:
+                raw_start = idx + len(b"VMCOREINFO\x00")
+                nul_end = buf.find(b"\x00", raw_start, min(len(buf), raw_start + 65536))
+                end = nul_end if nul_end != -1 else min(len(buf), raw_start + 65536)
+                cand = buf[raw_start:end].decode("latin-1", errors="ignore")
+                if "=" in cand:
+                    desc_text = cand
+
+            if desc_text is not None:
+                for line in desc_text.splitlines():
+                    if "=" not in line:
+                        continue
+                    key, raw_val = line.split("=", 1)
+                    key = key.strip()
+                    val = self._parse_vmcoreinfo_int(raw_val)
+                    if val is None:
+                        continue
+                    if key == "NUMBER(phys_base)" and 0 < val <= 4 * 1024**3:
+                        self._phys_base = val
+                        parsed_fields.add("phys_base")
+                    elif (
+                        key == "NUMBER(page_offset_base)"
+                        and (val & 0xFFF) == 0
+                        and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                    ):
+                        self._page_offset_base = val
+                        parsed_fields.add("page_offset_base")
+                    elif (
+                        key == "NUMBER(vmalloc_base)"
+                        and (val & 0xFFF) == 0
+                        and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                    ):
+                        self._vmalloc_base = val
+                        parsed_fields.add("vmalloc_base")
+                    elif (
+                        key == "NUMBER(vmemmap_base)"
+                        and (val & 0xFFF) == 0
+                        and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                    ):
+                        self._vmemmap_base = val
+                        parsed_fields.add("vmemmap_base")
+                    elif (
+                        key
+                        in (
+                            "OFFSET(task_struct.tasks)",
+                            "OFFSET(task_struct.pid)",
+                            "OFFSET(task_struct.comm)",
+                            "OFFSET(task_struct.real_parent)",
+                            "OFFSET(task_struct.tgid)",
+                        )
+                        and 0 <= val <= 0x3FE0
+                    ):
+                        self._vmcoreinfo[key] = val
+                    elif (
+                        key == "SYMBOL(init_task)"
+                        and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
+                    ):
+                        self._vmcoreinfo[key] = val
+                return True
+            pos = idx + 4
+        return False
+
     def _extract_randomize_memory_bases(self) -> None:
         """Extract CONFIG_RANDOMIZE_MEMORY bases from VMCOREINFO or page-table probes."""
         self._page_offset_base = (
@@ -372,63 +535,35 @@ class X86_64TranslationBackend(TranslationBackend):
 
         parsed_fields: set[str] = set()
         min_kernel_va = 0xFF00000000000000 if self._pml5_enabled else 0xFFFF800000000000
+        found_vmcore = False
 
         if self._dump_handle is not None:
             scan_limit = min(4 * 1024 * 1024, self._file_size)
             self._dump_handle.seek(0)
             header_buf = self._dump_handle.read(scan_limit)
             self._dump_handle.seek(0)
+            found_vmcore = self._parse_vmcoreinfo_buffer(
+                header_buf, min_kernel_va, parsed_fields
+            )
 
-            pos = 0
-            while pos < len(header_buf) - 16:
-                idx = header_buf.find(b"VMCOREINFO\x00", pos)
-                if idx == -1:
+        if (
+            not found_vmcore
+            and self._phys_map is not None
+            and self._phys_map.format_name != "raw"
+        ):
+            phys_budget = 4 * 1024 * 1024
+            for run_start, run_end, _file_off in self._phys_map.runs:
+                if phys_budget <= 0:
                     break
-                if idx >= 12 and idx % 4 == 0:
-                    namesz, descsz, _note_type = struct.unpack_from("<III", header_buf, idx - 12)
-                    desc_start = idx + 12
-                    if (
-                        namesz == 11
-                        and 0 < descsz <= 65536
-                        and desc_start + descsz <= len(header_buf)
-                    ):
-                        desc_text = header_buf[desc_start : desc_start + descsz].decode(
-                            "latin-1", errors="ignore"
-                        )
-                        for line in desc_text.splitlines():
-                            if "=" not in line:
-                                continue
-                            key, raw_val = line.split("=", 1)
-                            key = key.strip()
-                            val = self._parse_vmcoreinfo_int(raw_val)
-                            if val is None:
-                                continue
-                            if key == "NUMBER(phys_base)" and 0 < val <= 4 * 1024**3:
-                                self._phys_base = val
-                                parsed_fields.add("phys_base")
-                            elif (
-                                key == "NUMBER(page_offset_base)"
-                                and (val & 0xFFF) == 0
-                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
-                            ):
-                                self._page_offset_base = val
-                                parsed_fields.add("page_offset_base")
-                            elif (
-                                key == "NUMBER(vmalloc_base)"
-                                and (val & 0xFFF) == 0
-                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
-                            ):
-                                self._vmalloc_base = val
-                                parsed_fields.add("vmalloc_base")
-                            elif (
-                                key == "NUMBER(vmemmap_base)"
-                                and (val & 0xFFF) == 0
-                                and min_kernel_va <= val <= 0xFFFFFFFFFFFFF000
-                            ):
-                                self._vmemmap_base = val
-                                parsed_fields.add("vmemmap_base")
-                        break
-                pos = idx + 4
+                to_read = min(phys_budget, run_end - run_start)
+                if to_read <= 0:
+                    continue
+                phys_buf = self._phys_map.read_phys(run_start, to_read)
+                if phys_buf and self._parse_vmcoreinfo_buffer(
+                    phys_buf, min_kernel_va, parsed_fields
+                ):
+                    break
+                phys_budget -= to_read
 
         if "page_offset_base" not in parsed_fields:
             self._scan_page_offset_base()
@@ -445,7 +580,10 @@ class X86_64TranslationBackend(TranslationBackend):
             found_vmalloc = False
             for idx in vmalloc_indices:
                 entry = self._read_phys_u64(cr3_masked + idx * 8)
-                if (entry & 1) and (entry & 0x000FFFFFFFFFF000) < self._file_size:
+                if (entry & 1) and (
+                    self._phys_map is not None
+                    and self._phys_map.has_phys_addr(entry & 0x000FFFFFFFFFF000)
+                ):
                     self._vmalloc_base = (
                         (0xFF00000000000000 | (idx << 48))
                         if self._pml5_enabled
@@ -464,7 +602,10 @@ class X86_64TranslationBackend(TranslationBackend):
             found_vmemmap = False
             for idx in vmemmap_indices:
                 entry = self._read_phys_u64(cr3_masked + idx * 8)
-                if (entry & 1) and (entry & 0x000FFFFFFFFFF000) < self._file_size:
+                if (entry & 1) and (
+                    self._phys_map is not None
+                    and self._phys_map.has_phys_addr(entry & 0x000FFFFFFFFFF000)
+                ):
                     self._vmemmap_base = (
                         (0xFF00000000000000 | (idx << 48))
                         if self._pml5_enabled
@@ -497,14 +638,14 @@ class X86_64TranslationBackend(TranslationBackend):
 
     def _detect_kpti(self) -> None:
         """Detect KPTI dual-PGD configuration."""
-        if not self._kaslr_detected:
+        if not self._kaslr_detected or self._phys_map is None:
             self._kpti_enabled = False
             logger.info("KPTI not detected")
             return
 
         user_cr3_phys = self._detected_cr3_phys
         candidate_kernel_cr3 = user_cr3_phys + 0x1000
-        if candidate_kernel_cr3 + 8 > self._file_size:
+        if not self._phys_map.has_phys_addr(candidate_kernel_cr3 + 511 * 8):
             self._kpti_enabled = False
             logger.info("KPTI not detected")
             return
@@ -512,7 +653,7 @@ class X86_64TranslationBackend(TranslationBackend):
         entry = self._read_phys_u64(candidate_kernel_cr3 + 511 * 8)
         if entry & 1:
             addr = entry & 0x000FFFFFFFFFF000
-            if 0 <= addr < self._file_size:
+            if self._phys_map.has_phys_addr(addr):
                 self._kpti_enabled = True
                 self._kernel_cr3 = candidate_kernel_cr3
                 logger.info("KPTI dual-PGD detected (kernel CR3 phys = 0x%x)", self._kernel_cr3)
@@ -523,6 +664,8 @@ class X86_64TranslationBackend(TranslationBackend):
 
     def _walk_pml4_with_pte(self, cr3: int, vaddr: int) -> tuple[Optional[int], int]:
         """Perform 4-level PML4 walk returning ``(resolved_phys, raw_leaf_pte)``."""
+        if self._phys_map is None:
+            return None, 0
         cr3_masked = cr3 & 0xFFFFFFFFFFFFF000
 
         pml4i = (vaddr >> 39) & 0x1FF
@@ -549,7 +692,7 @@ class X86_64TranslationBackend(TranslationBackend):
             return None, 0
         if entry & (1 << 7):
             resolved = (entry & 0x000FFFFFFFE00000) + (vaddr & 0x1FFFFF)
-            if resolved >= self._file_size:
+            if not self._phys_map.has_phys_addr(resolved):
                 return None, 0
             return resolved, 0
         pt_phys = entry & 0x000FFFFFFFFFF000
@@ -561,7 +704,7 @@ class X86_64TranslationBackend(TranslationBackend):
         page_phys = entry & 0x000FFFFFFFFFF000
 
         resolved = page_phys + page_off
-        if resolved >= self._file_size:
+        if not self._phys_map.has_phys_addr(resolved):
             return None, 0
         return resolved, 0
 
@@ -611,7 +754,7 @@ class X86_64TranslationBackend(TranslationBackend):
             PageFaultError: If no pages could be resolved.
 
         """
-        if self._dump_handle is None:
+        if self._dump_handle is None or self._phys_map is None:
             raise PageFaultError("X86_64TranslationBackend is not initialized")
 
         # Check 1 — GLOBAL_KERNEL direct-map fast-path
@@ -621,20 +764,21 @@ class X86_64TranslationBackend(TranslationBackend):
             and self._phys_base != 0
         ):
             phys = virtual_address - self._page_offset_base + self._phys_base
-            if 0 <= phys and phys + length <= self._file_size:
-                self._dump_handle.seek(phys)
-                read_bytes = self._dump_handle.read(length)
-                if len(read_bytes) == length:
-                    return read_bytes
+            read_bytes = self._phys_map.read_phys(phys, length)
+            if read_bytes is not None:
+                return read_bytes
 
         try:
             cr3 = int(namespace_id, 16) if namespace_id.startswith("0x") else 0
         except ValueError:
             cr3 = 0
 
-        # Check 3 — KPTI kernel-CR3 promotion
-        if self._kpti_enabled and namespace_id == "GLOBAL_KERNEL" and cr3 != self._kernel_cr3:
-            cr3 = self._kernel_cr3
+        # Check 3 — KPTI kernel-CR3 promotion or non-KPTI GLOBAL_KERNEL CR3 promotion
+        if namespace_id == "GLOBAL_KERNEL":
+            if self._kpti_enabled and self._kernel_cr3 != 0:
+                cr3 = self._kernel_cr3
+            elif cr3 == 0 and self._detected_cr3_phys != 0:
+                cr3 = self._detected_cr3_phys
 
         result = bytearray()
         bytes_left = length
@@ -670,12 +814,12 @@ class X86_64TranslationBackend(TranslationBackend):
                 else:
                     result.extend(b"\x00" * chunk_len)
             else:
-                resolved_pages += 1
-                self._dump_handle.seek(phys)
-                read_bytes = self._dump_handle.read(chunk_len)
-                result.extend(read_bytes)
-                if len(read_bytes) < chunk_len:
-                    result.extend(b"\x00" * (chunk_len - len(read_bytes)))
+                read_bytes = self._phys_map.read_phys(phys, chunk_len)
+                if read_bytes is not None:
+                    resolved_pages += 1
+                    result.extend(read_bytes)
+                else:
+                    result.extend(b"\x00" * chunk_len)
 
             curr_vaddr += chunk_len
             bytes_left -= chunk_len

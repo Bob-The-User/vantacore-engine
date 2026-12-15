@@ -19,7 +19,7 @@ Execute end-to-end memory dump analysis, including appliance detection, architec
 #### Synopsis
 
 ```bash
-vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--force-pml5] [--swap-path SWAP_PATH] [--pagefile-path PAGEFILE_PATH] [--yara-rules YARA_RULES] [--yara-timeout YARA_TIMEOUT] [--workers WORKERS] [--timeout TIMEOUT]
+vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--force-pml5] [--swap-path SWAP_PATH] [--pagefile-path PAGEFILE_PATH] [--yara-rules YARA_RULES] [--yara-timeout YARA_TIMEOUT] [--platform PLATFORM] [--extractors EXTRACTORS] [--skip-extractors SKIP_EXTRACTORS] [--workers WORKERS] [--timeout TIMEOUT]
 ```
 
 #### Options
@@ -35,8 +35,11 @@ vantacore scan <dump> [--output-dir OUTPUT_DIR] [--json] [--include-secrets] [--
 | `--pagefile-path` | Path | `None` | Optional path to a Windows `pagefile.sys` image for resolving paged-out Software PTEs. |
 | `--yara-rules` | Path | `None` | Optional path to a YARA rule file or directory of `.yar`/`.yara` files (`includes=False`). |
 | `--yara-timeout` | Integer | `30` | Timeout in seconds for YARA scanning. |
+| `--platform` | String | `None` | Override auto-detected platform name (validated against registered platform detectors). |
+| `--extractors` | CSV | `None` | Comma-separated allowlist of extractor names to run; transitive dependencies are auto-included unless listed in `--skip-extractors`. |
+| `--skip-extractors` | CSV | `None` | Comma-separated denylist of extractor names to skip. |
 | `--workers` | Integer | CPU Count | Number of concurrent worker processes for memory scanning. |
-| `--timeout` | Integer | `3600` | Global scan timeout limit in seconds. |
+| `--timeout` | Float | `3600` | Cooperative scan timeout limit in seconds (returns `PARTIAL` with `timed_out: true` when reached). |
 
 #### Example
 
@@ -46,6 +49,9 @@ vantacore scan /evidence/asa_core.bin --output-dir /cases/case001/evidence --inc
 
 # Scan a Linux DRAM dump with an external swap partition image and forced PML5 paging
 vantacore scan /evidence/linux_dram.bin --swap-path /evidence/linux_swap.img --force-pml5
+
+# Fast multi-GB triage targeting Linux network sockets without full strings extraction
+vantacore scan /evidence/host.lime --platform linux --extractors linux/network --skip-extractors generic/strings --timeout 600
 ```
 
 ---
@@ -82,7 +88,7 @@ Compute cryptographic hashes, validate ELF headers and program headers, check me
 #### Synopsis
 
 ```bash
-vantacore verify <dump> [--json]
+vantacore verify <dump> [--audit-log AUDIT_LOG] [--json]
 ```
 
 #### Options
@@ -90,12 +96,13 @@ vantacore verify <dump> [--json]
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `<dump>` | Positional | Required | Path to memory dump file. |
+| `--audit-log` | Path | `None` | Optional path to `vantacore_audit.jsonl` to verify HMAC-SHA256 chain integrity against the dump's SHA-256 (exits `1` on mismatch or tampering). |
 | `--json` | Flag | `False` | Output verification payload as JSON. |
 
 #### Example
 
 ```bash
-vantacore verify /evidence/dump_x86_64.bin
+vantacore verify /evidence/dump_x86_64.bin --audit-log ./vantacore_output_a1b2c3d4/vantacore_audit.jsonl
 ```
 
 ---

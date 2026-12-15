@@ -45,6 +45,7 @@ nav:
     - Safe YARA Scanning: user-guide/yara-rules.md
     - KSM & Shared Memory: user-guide/ksm-shared-memory.md
     - Chain of Custody: user-guide/chain-of-custody.md
+    - Real-World Testing: user-guide/real-world-testing.md
   - Developer Guide:
     - Architecture Overview: developer-guide/architecture-overview.md
     - Writing Backends: developer-guide/writing-backends.md

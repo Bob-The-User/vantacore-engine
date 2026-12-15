@@ -1394,15 +1394,101 @@ def generate_citrix_netscaler() -> None:
 
 
 def generate_generic_linux() -> None:
-    """Generate mock_generic_linux.bin (128 KB raw DRAM with Linux kernel banner and VMCOREINFO)."""
+    """Generate mock_generic_linux.bin (128 KB ELF64 ET_CORE EM_X86_64 with PT_NOTE VMCOREINFO)."""
     buf = bytearray(128 * 1024)
-    banner = b"Linux version 6.6.14-generic (gcc 13.2.0)\x00VMCOREINFO\x00OSRELEASE=6.6.14-generic\x00"
-    buf[0x200 : 0x200 + len(banner)] = banner
+
+    # 64-byte ELF64 LE ET_CORE (e_type=4), EM_X86_64 (e_machine=62), e_phoff=64, e_phnum=1
+    e_ident = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8
+    elf_hdr = e_ident + struct.pack(
+        "<HHIQQQIHHHHHH",
+        4,   # e_type = ET_CORE
+        62,  # e_machine = EM_X86_64
+        1,   # e_version
+        0,   # e_entry
+        64,  # e_phoff
+        0,   # e_shoff
+        0,   # e_flags
+        64,  # e_ehsize
+        56,  # e_phentsize
+        1,   # e_phnum
+        64,  # e_shentsize
+        0,   # e_shnum
+        0,   # e_shstrndx
+    )
+    assert len(elf_hdr) == 64
+    buf[0:64] = elf_hdr
+
+    # Real VMCOREINFO ELF note at offset 128
+    note_name = b"VMCOREINFO\x00"
+    note_desc = b"OSRELEASE=6.6.14-generic\nPAGESIZE=4096\n"
+    note_name_padded = note_name + b"\x00" * ((4 - len(note_name) % 4) % 4)
+    note_desc_padded = note_desc + b"\x00" * ((4 - len(note_desc) % 4) % 4)
+    note_hdr = struct.pack("<III", len(note_name), len(note_desc), 0)
+    note_data = note_hdr + note_name_padded + note_desc_padded
+
+    # 56-byte PT_NOTE PHDR at offset 64
+    phdr = struct.pack(
+        "<IIQQQQQQ",
+        4,               # p_type = PT_NOTE
+        0,               # p_flags
+        128,             # p_offset
+        0,               # p_vaddr
+        0,               # p_paddr
+        len(note_data),  # p_filesz
+        0,               # p_memsz
+        4,               # p_align
+    )
+    assert len(phdr) == 56
+    buf[64:120] = phdr
+    buf[128 : 128 + len(note_data)] = note_data
+
+    banner = b"Linux version 6.6.14-generic (gcc 13.2.0)\x00"
+    buf[0x400 : 0x400 + len(banner)] = banner
 
     out_path = FIXTURES_DIR / "mock_generic_linux.bin"
     out_path.write_bytes(bytes(buf))
     os.chmod(out_path, 0o644)
     print(f"Generated {out_path.name} ({len(buf)} bytes)")
+
+
+def generate_linux_lime() -> None:
+    """Generate mock_linux_lime.bin (2-range LiME capture with 992 KB PCI hole and VMCOREINFO)."""
+    range0_size = 32 * 1024
+    range1_size = 32 * 1024
+    range0 = bytearray(range0_size)
+    range1 = bytearray(range1_size)
+
+    banner = b"Linux version 6.8.12-lime\x00"
+    range0[0 : len(banner)] = banner
+
+    vmcore = (
+        b"VMCOREINFO\x00"
+        b"OSRELEASE=6.8.12-lime\n"
+        b"OFFSET(task_struct.pid)=0x560\n"
+        b"OFFSET(task_struct.comm)=0x680\n"
+        b"OFFSET(task_struct.tasks)=0x4B0\n"
+        b"OFFSET(task_struct.real_parent)=0x4C0\n\x00"
+    )
+    range0[0x200 : 0x200 + len(vmcore)] = vmcore
+
+    # PML4 (0x1000) -> PDPT (0x2000) -> PD (0x3000) -> PT (0x4000)
+    # Maps VA 0xFFFF888000100000 -> phys 0x100000 (inside Range 1, across 992 KB hole)
+    struct.pack_into("<Q", range0, 0x1000 + 0x111 * 8, 0x2000 | 0x3)
+    struct.pack_into("<Q", range0, 0x2000, 0x3000 | 0x3)
+    struct.pack_into("<Q", range0, 0x3000, 0x4000 | 0x3)
+    struct.pack_into("<Q", range0, 0x4000 + 0x100 * 8, 0x100000 | 0x3)
+
+    msg = b"LIME_PML4_HOLE_OK!"
+    range1[0 : len(msg)] = msg
+
+    hdr0 = struct.pack("<IIQQ8s", 0x4C694D45, 1, 0x0, 0x7FFF, b"\x00" * 8)
+    hdr1 = struct.pack("<IIQQ8s", 0x4C694D45, 1, 0x100000, 0x107FFF, b"\x00" * 8)
+    full_data = hdr0 + bytes(range0) + hdr1 + bytes(range1)
+
+    out_path = FIXTURES_DIR / "mock_linux_lime.bin"
+    out_path.write_bytes(full_data)
+    os.chmod(out_path, 0o644)
+    print(f"Generated {out_path.name} ({len(full_data)} bytes)")
 
 
 def generate_all() -> None:
@@ -1438,6 +1524,7 @@ def generate_all() -> None:
     generate_juniper_junos()
     generate_citrix_netscaler()
     generate_generic_linux()
+    generate_linux_lime()
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ from collections import deque
 import dataclasses
 import logging
 from pathlib import Path
-from typing import BinaryIO
+import time
+from typing import BinaryIO, Callable, Optional
 
 from vantacore_engine.core.translation_base import TranslationBackend
 
@@ -142,6 +143,8 @@ class ExtractorDAGExecutor:
         backend: TranslationBackend,
         dump_handle: BinaryIO,
         output_dir: Path,
+        timeout_seconds: Optional[float] = None,
+        progress_callback: Optional[Callable[[str, int, int, str], None]] = None,
     ) -> dict:
         """Execute all compatible extractors in topological order.
 
@@ -149,6 +152,8 @@ class ExtractorDAGExecutor:
             backend: TranslationBackend instance for memory resolution.
             dump_handle: Open file handle for physical memory read access.
             output_dir: Directory path for artifact writing.
+            timeout_seconds: Optional cooperative wall-clock timeout in seconds.
+            progress_callback: Optional callback ``(name, idx, total, status)``.
 
         Returns:
             Dictionary containing merged extractor results and scan status block.
@@ -158,10 +163,31 @@ class ExtractorDAGExecutor:
         failed: list[str] = []
         skipped: list[str] = []
         merged_results: dict = {}
+        timed_out = False
+        start_ts = time.monotonic()
 
         succeeded_set: set[str] = set()
+        total = len(self._execution_order)
 
-        for extractor in self._execution_order:
+        def _notify(name: str, idx: int, status: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(name, idx, total, status)
+                except Exception:
+                    pass
+
+        for idx, extractor in enumerate(self._execution_order, start=1):
+            if timeout_seconds is not None and (time.monotonic() - start_ts) >= timeout_seconds:
+                timed_out = True
+                logger.warning(
+                    "ExtractorDAGExecutor: timeout %.2fs reached; skipping remaining extractors.",
+                    timeout_seconds,
+                )
+                for rem_idx, rem_ext in enumerate(self._execution_order[idx - 1 :], start=idx):
+                    skipped.append(rem_ext.name)
+                    _notify(rem_ext.name, rem_idx, "skipped")
+                break
+
             missing_dep = None
             for dep in extractor.dependencies:
                 if dep not in succeeded_set:
@@ -175,14 +201,25 @@ class ExtractorDAGExecutor:
                     extractor.name,
                     missing_dep,
                 )
+                _notify(extractor.name, idx, "skipped")
                 continue
 
+            _notify(extractor.name, idx, "starting")
             try:
                 res = extractor.run(backend, dump_handle, output_dir)
                 if isinstance(res, dict):
-                    merged_results.update(res)
+                    for key, value in res.items():
+                        if (
+                            key in merged_results
+                            and isinstance(merged_results[key], list)
+                            and isinstance(value, list)
+                        ):
+                            merged_results[key].extend(value)
+                        else:
+                            merged_results[key] = value
                 succeeded_extractors.append(extractor)
                 succeeded_set.add(extractor.name)
+                _notify(extractor.name, idx, "completed")
             except Exception as exc:
                 failed.append(extractor.name)
                 logger.critical(
@@ -190,8 +227,9 @@ class ExtractorDAGExecutor:
                     extractor.name,
                     exc,
                 )
+                _notify(extractor.name, idx, "failed")
 
-        overall = "COMPLETE" if not failed and not skipped else "PARTIAL"
+        overall = "COMPLETE" if not failed and not skipped and not timed_out else "PARTIAL"
 
         extractors_succeeded = [
             ExtractorSuccessRecord(
@@ -206,6 +244,7 @@ class ExtractorDAGExecutor:
         return {
             "scan_status": {
                 "overall": overall,
+                "timed_out": timed_out,
                 "extractors_succeeded": extractors_succeeded,
                 "extractors_failed": failed,
                 "extractors_skipped": skipped,

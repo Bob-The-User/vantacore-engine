@@ -203,7 +203,7 @@ def walk_sentinel_chains(
         visited.add(node_va)
         payload, next_va = parsed
         results.append(payload)
-        if next_va != 0 and next_va not in visited:
+        if mapped_va is not None and next_va != 0 and next_va not in visited:
             chain_queue.append(next_va)
 
         while chain_queue:

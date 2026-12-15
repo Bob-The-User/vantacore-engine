@@ -996,6 +996,16 @@ packages:
   timestamp: 1779159948016
 - pypi: ./
   name: vantacore-engine
+  requires_dist:
+  - numpy>=1.26
+  - capstone>=5.0
+  - rich>=13.0
+  - pyelftools>=0.31
+  - lz4>=4.3
+  - zstandard>=0.22
+  - yara-python>=4.5
+  - google-re2>=1.1
+  - spacy>=3.8,<3.9
   requires_python: '>=3.11'
 - pypi: direct+https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
   name: en-core-web-sm

@@ -11,7 +11,8 @@ This directory contains mock binary files used to test VantaCore Engine:
 - `mock_f5_bigip.bin`: A mock ELF64 dump for F5 BIG-IP TMOS 17.1 (`F5TM` TMM/APM session struct, `MRHSession`, and `radius-secret`).
 - `mock_juniper_junos.bin`: A mock ELF64 dump for FreeBSD-derived Juniper Junos OS 23.2 (`JNSS` `flowd` session and `rpd` route structs, and `pre-shared-key`).
 - `mock_citrix_netscaler.bin`: A mock ELF64 dump for FreeBSD-derived Citrix NetScaler 14.1 (`NSAS` AAA session struct, `NSC_AAAC`, and `ldapBindDnPassword`).
-- `mock_generic_linux.bin`: A 128 KB raw Linux DRAM image containing `Linux version ` and `VMCOREINFO`/`OSRELEASE=` markers without appliance-specific signatures.
+- `mock_generic_linux.bin`: A 128 KB ELF64 `ET_CORE` (`EM_X86_64`) dump with a `PT_NOTE` `VMCOREINFO` (`OSRELEASE=6.6.14-generic`) and Linux kernel banner without appliance-specific signatures.
+- `mock_linux_lime.bin`: A 2-range LiME/AVML (`EMiL`, v1) Linux capture with a 992 KB physical RAM hole, `VMCOREINFO` custom `task_struct` offsets, and PML4 page tables translating across the hole.
 
 ## Regeneration
 

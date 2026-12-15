@@ -12,6 +12,25 @@ logger = logging.getLogger(__name__)
 _SCAN_LIMIT = 64 * 1024 * 1024
 _CHUNK_SIZE = 4 * 1024 * 1024
 _OVERLAP = 64
+_PRE_DELIMS = frozenset((0x00, 0x2F, 0x20, 0x09, 0x0A, 0x0D, 0x3A))
+_POST_DELIMS = frozenset((0x00, 0x2F, 0x20, 0x09, 0x0A, 0x0D, 0x3A, 0x2E, 0x2D))
+
+
+def _has_delimited_token(buf: bytes, token: bytes) -> bool:
+    """Return True if ``token`` appears in ``buf`` delimited by path/whitespace/NUL boundaries."""
+    pos = 0
+    tlen = len(token)
+    blen = len(buf)
+    while pos < blen:
+        idx = buf.find(token, pos)
+        if idx == -1:
+            return False
+        pre_ok = idx == 0 or buf[idx - 1] in _PRE_DELIMS
+        post_ok = idx + tlen == blen or buf[idx + tlen] in _POST_DELIMS
+        if pre_ok and post_ok:
+            return True
+        pos = idx + 1
+    return False
 
 
 class F5BIGIPDetector(BaseApplianceDetector):
@@ -63,13 +82,15 @@ class F5BIGIPDetector(BaseApplianceDetector):
             if not found_paths and (
                 b"/config/bigip.conf" in chunk
                 or b"MRHSession" in chunk
-                or b"mcpd" in chunk
-                or b"apmd" in chunk
+                or _has_delimited_token(chunk, b"mcpd")
+                or _has_delimited_token(chunk, b"apmd")
             ):
                 found_paths = True
 
             if not found_daemons and (
-                b"tmm" in chunk or b"restjavad" in chunk or b"LastMRH_Session" in chunk
+                _has_delimited_token(chunk, b"tmm")
+                or b"restjavad" in chunk
+                or b"LastMRH_Session" in chunk
             ):
                 found_daemons = True
 
