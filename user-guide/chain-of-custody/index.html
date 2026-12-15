@@ -16,7 +16,7 @@
         <link rel="prev" href="../ksm-shared-memory/">
       
       
-        <link rel="next" href="../../developer-guide/architecture-overview/">
+        <link rel="next" href="../real-world-testing/">
       
       
         
@@ -1051,6 +1051,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../real-world-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Real-World Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1340,9 +1368,12 @@
 <span class="p">{</span><span class="nt">&quot;event&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;extractor_completed&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;extractor&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;cisco/asa/conn_table&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;timestamp&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;2026-08-17T12:00:02Z&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;prev_hash&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;a1b2c3...&quot;</span><span class="p">}</span>
 </code></pre></div>
 <ul>
-<li><strong>Hash Chaining</strong>: Each audit entry includes the SHA-256 hash of the preceding entry, forming a tamper-evident cryptographic chain.</li>
-<li><strong>Audit Verification</strong>: Any post-investigation alteration of the audit log breaks the cryptographic hash chain.</li>
+<li><strong>HMAC-SHA256 Chaining</strong>: Each audit entry includes an HMAC-SHA256 tag derived from the target dump's SHA-256 digest and chained with the previous record's HMAC (<code>_prev_hmac</code>). Resuming/appending to an existing log automatically validates matching <code>dump_hash</code> and continues the chain.</li>
+<li><strong>Audit Verification (<code>vantacore verify --audit-log</code>)</strong>: Verify both the dump file hash and the complete <code>vantacore_audit.jsonl</code> HMAC chain in one command:</li>
 </ul>
+<div class="highlight"><pre><span></span><code>vantacore<span class="w"> </span>verify<span class="w"> </span>/evidence/host01.lime<span class="w"> </span>--audit-log<span class="w"> </span>./vantacore_output_a1b2c3d4/vantacore_audit.jsonl
+</code></pre></div>
+<p>If any line is altered, reordered, truncated, or belongs to a different dump SHA-256, <code>ForensicAuditTrail.verify_chain()</code> fails immediately, reports <code>first_invalid_line</code>, and <code>vantacore verify</code> exits with code <code>1</code>.</p>
 
 
 

@@ -652,10 +652,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#2-raw-physical-dram-images" class="md-nav__link">
+  <a href="#2-lime-avml-captures-emil-v1" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2. Raw Physical DRAM Images
+        2. LiME / AVML Captures (EMiL v1)
       
     </span>
   </a>
@@ -663,10 +663,32 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#3-flat-appliance-firmware-memory" class="md-nav__link">
+  <a href="#3-elf64-physical-memory-dumps-pt_load" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3. Flat Appliance Firmware Memory
+        3. ELF64 Physical Memory Dumps (PT_LOAD)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-raw-physical-dram-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Raw Physical DRAM Images
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-flat-appliance-firmware-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Flat Appliance Firmware Memory
       
     </span>
   </a>
@@ -1079,6 +1101,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../real-world-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Real-World Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1335,10 +1385,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#2-raw-physical-dram-images" class="md-nav__link">
+  <a href="#2-lime-avml-captures-emil-v1" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2. Raw Physical DRAM Images
+        2. LiME / AVML Captures (EMiL v1)
       
     </span>
   </a>
@@ -1346,10 +1396,32 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#3-flat-appliance-firmware-memory" class="md-nav__link">
+  <a href="#3-elf64-physical-memory-dumps-pt_load" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3. Flat Appliance Firmware Memory
+        3. ELF64 Physical Memory Dumps (PT_LOAD)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-raw-physical-dram-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Raw Physical DRAM Images
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-flat-appliance-firmware-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Flat Appliance Firmware Memory
       
     </span>
   </a>
@@ -1391,13 +1463,25 @@
 <li><strong>Use Cases</strong>: Cisco ASA <code>lina</code> core dumps, Linux process dumps, GDB <code>gcore</code> captures.</li>
 <li><strong>Forensic Characteristics</strong>: Contain <code>PT_NOTE</code> segments with thread status (<code>NT_PRSTATUS</code>), process information (<code>NT_PRPSINFO</code>), and MSR state (<code>NT_X86_MSR</code>).</li>
 </ul>
-<h3 id="2-raw-physical-dram-images">2. Raw Physical DRAM Images<a class="headerlink" href="#2-raw-physical-dram-images" title="Permanent link">&para;</a></h3>
-<p>Unstructured binary images representing raw physical address spaces.</p>
+<h3 id="2-lime-avml-captures-emil-v1">2. LiME / AVML Captures (<code>EMiL</code> v1)<a class="headerlink" href="#2-lime-avml-captures-emil-v1" title="Permanent link">&para;</a></h3>
+<p>Multi-range Linux memory captures created by LiME or Microsoft AVML, preserving physical RAM address ranges across PCI/MMIO holes.</p>
 <ul>
-<li><strong>Characteristics</strong>: Flat contiguous byte dumps acquired via hardware acquisition devices (PCIe DMA), hypervisor memory dumps (ESXi <code>.vmem</code>, QEMU <code>dump-guest-memory</code>), or Linux kernel modules (LiME, AVML).</li>
-<li><strong>Forensic Characteristics</strong>: Requires top-level page table location (CR3 PML4 on x86_64) or translation heuristics (such as IDT table scanning).</li>
+<li><strong>Header Magic</strong>: <code>0x4C694D45</code> (<code>EMiL</code> little-endian), <code>version == 1</code>, 32-byte range headers (<code>s_addr</code>, <code>e_addr</code>).</li>
+<li><strong>Physical Mapping</strong>: <code>PhysicalMemoryMap</code> maps sparse physical ranges (<code>[s_addr, e_addr] -&gt; file_offset</code>), zero-filling unmapped holes on multi-run reads and handling truncated trailing ranges gracefully.</li>
+<li><strong>VMCOREINFO Discovery</strong>: <code>X86_64TranslationBackend</code> and <code>ARM64TranslationBackend</code> scan both raw ELF <code>PT_NOTE</code> prefixes and mapped physical runs for <code>VMCOREINFO</code> kernel symbols (<code>SYMBOL(init_task)</code>) and <code>OFFSET(task_struct.*)</code> fields.</li>
 </ul>
-<h3 id="3-flat-appliance-firmware-memory">3. Flat Appliance Firmware Memory<a class="headerlink" href="#3-flat-appliance-firmware-memory" title="Permanent link">&para;</a></h3>
+<h3 id="3-elf64-physical-memory-dumps-pt_load">3. ELF64 Physical Memory Dumps (<code>PT_LOAD</code>)<a class="headerlink" href="#3-elf64-physical-memory-dumps-pt_load" title="Permanent link">&para;</a></h3>
+<p>Hypervisor memory dumps (e.g., QEMU <code>dump-guest-memory</code>) packaged as ELF64 files with non-overlapping <code>PT_LOAD</code> physical segments (<code>p_paddr -&gt; p_offset</code>).</p>
+<ul>
+<li><strong>Activation</strong>: <code>PhysicalMemoryMap</code> activates <code>"elf64"</code> physical-run translation when <code>PT_LOAD</code> segments specify physical addresses (<code>p_paddr &gt; 0</code> or <code>p_vaddr == 0</code> with <code>p_offset &gt;= 64</code>), while leaving userspace core dumps (<code>p_paddr == 0, p_vaddr &gt; 0</code>) on standard virtual-offset mapping.</li>
+</ul>
+<h3 id="4-raw-physical-dram-images">4. Raw Physical DRAM Images<a class="headerlink" href="#4-raw-physical-dram-images" title="Permanent link">&para;</a></h3>
+<p>Unstructured binary images representing contiguous physical address spaces.</p>
+<ul>
+<li><strong>Characteristics</strong>: Flat contiguous byte dumps acquired via hardware acquisition devices (PCIe DMA), WinPmem raw output, or ESXi <code>.vmem</code> files.</li>
+<li><strong>Forensic Characteristics</strong>: Requires top-level page table location (CR3 PML4/PML5 on x86_64, TTBR0/TTBR1 on ARM64) or heuristic kernel PGD/IDT scanning.</li>
+</ul>
+<h3 id="5-flat-appliance-firmware-memory">5. Flat Appliance Firmware Memory<a class="headerlink" href="#5-flat-appliance-firmware-memory" title="Permanent link">&para;</a></h3>
 <p>Monolithic firmware environments (such as Cisco IOS Classic) operating without an MMU virtual address translation layer.</p>
 <ul>
 <li><strong>Characteristics</strong>: Physical memory mapping starting at fixed platform offsets (e.g., <code>0x60000000</code> or <code>0x00000000</code>).</li>
