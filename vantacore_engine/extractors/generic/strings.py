@@ -14,6 +14,9 @@ from vantacore_engine.extractors.base import BaseExtractor, HopTracker
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MAX_LINE_CHARS: int = 65_536
+READ_CHUNK_SIZE: int = 65_536
+
 
 def _resolve_llvm_strings_binary() -> Path:
     """Resolve absolute path to llvm-strings executable.
@@ -43,17 +46,25 @@ class StringsExtractor(BaseExtractor):
     compatible_platforms = ["*"]
     dependencies: list[str] = []
 
-    def __init__(self, max_preview: int = 50_000, strings_timeout: int = 300) -> None:
+    def __init__(
+        self,
+        max_preview: int = 50_000,
+        strings_timeout: int = 300,
+        max_line_chars: int = DEFAULT_MAX_LINE_CHARS,
+    ) -> None:
         """Initialize StringsExtractor with bounded inline preview and subprocess timeout.
 
         Args:
             max_preview: Maximum string lines kept inline in JSON output.
             strings_timeout: Maximum wall-clock seconds for ``llvm-strings`` execution.
+            max_line_chars: Maximum characters retained per extracted line.
 
         """
         super().__init__()
         self._max_preview = max_preview
         self._strings_timeout = strings_timeout
+        self._max_line_chars = max(1, int(max_line_chars))
+        self._read_chunk_size = READ_CHUNK_SIZE
 
     def run(
         self,
@@ -105,7 +116,18 @@ class StringsExtractor(BaseExtractor):
         preview: list[str] = []
         total_count = 0
         timed_out = False
+        overlong_truncated_count = 0
         start_ts = time.monotonic()
+
+        def _emit_line(parts: list[str]) -> None:
+            """Write a completed line to artifact/preview and increment total_count."""
+            nonlocal total_count
+            line = "".join(parts).rstrip("\r")
+            if artifact_fh is not None:
+                artifact_fh.write(line + "\n")
+            if len(preview) < self._max_preview:
+                preview.append(line)
+            total_count += 1
 
         def _on_timeout() -> None:
             nonlocal timed_out
@@ -121,16 +143,73 @@ class StringsExtractor(BaseExtractor):
 
         try:
             if proc.stdout is not None:
-                for raw_line in proc.stdout:
-                    if time.monotonic() - start_ts > self._strings_timeout:
+                current_parts: list[str] = []
+                current_len = 0
+                dropping_overlong = False
+                pending_cr = False
+
+                while True:
+                    if timed_out or (time.monotonic() - start_ts > self._strings_timeout):
                         timed_out = True
                         break
-                    line = raw_line.rstrip("\r\n")
-                    if artifact_fh is not None:
-                        artifact_fh.write(line + "\n")
-                    if len(preview) < self._max_preview:
-                        preview.append(line)
-                    total_count += 1
+                    chunk = proc.stdout.read(self._read_chunk_size)
+                    if timed_out or (time.monotonic() - start_ts > self._strings_timeout):
+                        timed_out = True
+                        break
+                    if not chunk:
+                        break
+
+                    if pending_cr:
+                        pending_cr = False
+                        if not chunk.startswith("\n"):
+                            chunk = "\r" + chunk
+
+                    if chunk.endswith("\r"):
+                        pending_cr = True
+                        chunk = chunk[:-1]
+                        if not chunk:
+                            continue
+
+                    segments = chunk.split("\n")
+                    for seg in segments[:-1]:
+                        seg_clean = seg[:-1] if seg.endswith("\r") else seg
+                        if not dropping_overlong:
+                            rem = self._max_line_chars - current_len
+                            if len(seg_clean) > rem:
+                                if rem > 0:
+                                    current_parts.append(seg_clean[:rem])
+                                overlong_truncated_count += 1
+                                self._hop_tracker.truncated = True
+                            elif seg_clean:
+                                current_parts.append(seg_clean)
+                        _emit_line(current_parts)
+                        current_parts.clear()
+                        current_len = 0
+                        dropping_overlong = False
+
+                    tail = segments[-1]
+                    if tail and not dropping_overlong:
+                        rem = self._max_line_chars - current_len
+                        if len(tail) <= rem:
+                            current_parts.append(tail)
+                            current_len += len(tail)
+                        else:
+                            if rem > 0:
+                                current_parts.append(tail[:rem])
+                            current_len = self._max_line_chars
+                            dropping_overlong = True
+                            overlong_truncated_count += 1
+                            self._hop_tracker.truncated = True
+
+                if not timed_out and (current_parts or dropping_overlong):
+                    _emit_line(current_parts)
+
+            if overlong_truncated_count > 0:
+                logger.warning(
+                    "StringsExtractor: truncated %d overlong line(s) exceeding %d-character cap.",
+                    overlong_truncated_count,
+                    self._max_line_chars,
+                )
 
             if timed_out:
                 try:

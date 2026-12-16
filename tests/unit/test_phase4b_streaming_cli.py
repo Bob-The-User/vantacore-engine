@@ -54,12 +54,9 @@ def test_strings_extractor_timeout_marks_truncated(tmp_path: Path) -> None:
         def __init__(self) -> None:
             self._count = 0
 
-        def __iter__(self) -> "_SlowStdout":
-            return self
-
-        def __next__(self) -> str:
+        def read(self, size: int = -1) -> str:
             if self._count >= 5:
-                raise StopIteration
+                return ""
             self._count += 1
             time.sleep(0.03)
             return f"slow_{self._count}\n"

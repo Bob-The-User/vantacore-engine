@@ -162,8 +162,8 @@ def test_vmalloc_and_vmemmap_pgd_probe_and_pml5_defaults() -> None:
     buf = bytearray(128 * 1024)
     struct.pack_into("<H", buf, 0x2000, 0x0FFF)
     struct.pack_into("<Q", buf, 0x2002, 0xFFFF800000000000)
-    struct.pack_into("<Q", buf, 0x2000 + 410 * 8, 0x4000 | 1)
-    struct.pack_into("<Q", buf, 0x2000 + 470 * 8, 0x5000 | 1)
+    struct.pack_into("<Q", buf, 0x6000 + 410 * 8, 0x4000 | 1)
+    struct.pack_into("<Q", buf, 0x6000 + 470 * 8, 0x5000 | 1)
 
     backend = X86_64TranslationBackend()
     backend.initialize(io.BytesIO(bytes(buf)))
@@ -178,3 +178,57 @@ def test_vmalloc_and_vmemmap_pgd_probe_and_pml5_defaults() -> None:
     assert pml5_layout["page_offset_base"] == 0xFF11000000000000
     assert pml5_layout["vmalloc_base"] == 0xFFA0000000000000
     assert pml5_layout["vmemmap_base"] == 0xFFD4000000000000
+
+
+def test_non_kpti_idt_not_pml4_and_decoy_page_fallback() -> None:
+    """Verify P4B-02 rejects BIOS/noise/IDT/2MB-PD decoys and finds real kernel PML4."""
+    buf = bytearray(128 * 1024)
+
+    # 0x0: non-zero BIOS garbage with kernel-half present bit (must be excluded by phys_addr > 0)
+    struct.pack_into("<Q", buf, 0x0 + 256 * 8, 0x10000 | 1)
+
+    # 0x1000: ASCII / 0xFFFF... virtual-pointer noise page (reserved bits [62:52] set)
+    struct.pack_into("<Q", buf, 0x1000, 0xFFFF888000001001)
+    struct.pack_into("<Q", buf, 0x1000 + 256 * 8, 0x10000 | 1)
+
+    # 0x2000: IDT descriptor (not a PML4)
+    struct.pack_into("<H", buf, 0x2000, 0x0FFF)
+    struct.pack_into("<Q", buf, 0x2002, 0xFFFF800000000000)
+
+    # 0x3000: 2MB huge-page PD (PS bit 7 set -> illegal in PML4)
+    struct.pack_into("<Q", buf, 0x3000 + 256 * 8, 0x4000 | 0x81)
+
+    # 0x10000: valid kernel PML4 mapping 0xFFFF800000005000 -> 0x14000
+    target_va = 0xFFFF800000005000
+    pml4i = (target_va >> 39) & 0x1FF
+    pdpti = (target_va >> 30) & 0x1FF
+    pdi = (target_va >> 21) & 0x1FF
+    pti = (target_va >> 12) & 0x1FF
+
+    struct.pack_into("<Q", buf, 0x10000 + pml4i * 8, 0x11000 | 1)
+    struct.pack_into("<Q", buf, 0x11000 + pdpti * 8, 0x12000 | 1)
+    struct.pack_into("<Q", buf, 0x12000 + pdi * 8, 0x13000 | 1)
+    struct.pack_into("<Q", buf, 0x13000 + pti * 8, 0x14000 | 1)
+    buf[0x14000 : 0x14000 + 15] = b"REAL_PML4_OK!!!"
+
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(bytes(buf)))
+
+    assert backend._kpti_enabled is False
+    assert backend._detected_cr3_phys == 0x10000
+    assert backend.read_virtual("GLOBAL_KERNEL", target_va, 15) == b"REAL_PML4_OK!!!"
+
+
+def test_idt_that_is_also_valid_kernel_pml4_accepted_directly() -> None:
+    """Verify IDT page that is itself a valid kernel PML4 is accepted without rescan."""
+    buf = bytearray(64 * 1024)
+    # IDT with even limit and even low byte of base so entries 0 and 1 have present=0
+    struct.pack_into("<H", buf, 0x2000, 0x0FFE)
+    struct.pack_into("<Q", buf, 0x2002, 0xFFFE800000000000)
+    # Valid kernel-half entry at index 256
+    struct.pack_into("<Q", buf, 0x2000 + 256 * 8, 0x4000 | 1)
+
+    backend = X86_64TranslationBackend()
+    backend.initialize(io.BytesIO(bytes(buf)))
+    assert backend._kpti_enabled is False
+    assert backend._detected_cr3_phys == 0x2000

@@ -33,6 +33,7 @@ class X86_64TranslationBackend(TranslationBackend):
         self._kpti_enabled: bool = False
         self._kernel_cr3: int = 0
         self._detected_cr3_phys: int = 0
+        self._idt_hint_phys: Optional[int] = None
         self._kaslr_detected: bool = False
         self._swap_reader: Optional[LinuxSwapReader] = None
         self._compressed_swap: Optional[CompressedSwapResolver] = None
@@ -85,6 +86,7 @@ class X86_64TranslationBackend(TranslationBackend):
         dump_handle.seek(0)
         self._kaslr_detected = False
         self._detected_cr3_phys = 0
+        self._idt_hint_phys = None
         self._kernel_cr3 = 0
         self._kpti_enabled = False
         self._phys_base = 0
@@ -92,11 +94,15 @@ class X86_64TranslationBackend(TranslationBackend):
         self._phys_map = PhysicalMemoryMap(dump_handle, self._file_size)
 
         self._scan_kaslr_base()
-        if self._detected_cr3_phys == 0:
-            self._heuristic_kernel_pgd_scan()
         self._scan_phys_base()
         self._detect_pml5(force_pml5)
         self._detect_kpti()
+        if not (self._kpti_enabled and self._kernel_cr3 != 0) and (
+            self._detected_cr3_phys == 0
+            or not self._is_plausible_kernel_pml4(self._detected_cr3_phys)
+        ):
+            self._detected_cr3_phys = 0
+            self._heuristic_kernel_pgd_scan()
         self._extract_randomize_memory_bases()
         self._swap_reader = LinuxSwapReader(swap_path) if swap_path else None
         self._compressed_swap = CompressedSwapResolver(dump_handle, self._file_size)
@@ -132,6 +138,44 @@ class X86_64TranslationBackend(TranslationBackend):
         """
         return dict(self._vmcoreinfo)
 
+    def _is_plausible_kernel_pml4(self, phys_addr: int) -> bool:
+        """Validate whether ``phys_addr`` is a plausible x86_64 kernel PML4/PML5 root.
+
+        Enforces full-page architectural invariants across all 512 entries on
+        present entries (rejecting reserved ``PS`` bit 7, reserved/high virtual
+        bits ``[62:52]``, and null physical frames) and requires at least one
+        present kernel-half entry (indices 256..511) targeting mapped physical RAM.
+
+        Args:
+            phys_addr: Candidate 4 KB-aligned physical page address.
+
+        Returns:
+            ``True`` if the page satisfies x86_64 top-level page-table invariants.
+
+        """
+        if self._phys_map is None or phys_addr <= 0 or (phys_addr & 0xFFF) != 0:
+            return False
+
+        page = self._phys_map.read_phys(phys_addr, 0x1000)
+        if page is None or len(page) < 0x1000:
+            return False
+
+        valid_kernel_entries = 0
+        for idx in range(512):
+            entry = struct.unpack_from("<Q", page, idx * 8)[0]
+            if (entry & 0x1) == 0:
+                continue
+            if (
+                (entry & 0x80) != 0
+                or (entry & 0x7FF0000000000000) != 0
+                or (entry & 0x000FFFFFFFFFF000) == 0
+            ):
+                return False
+            if idx >= 256 and self._phys_map.has_phys_addr(entry & 0x000FFFFFFFFFF000):
+                valid_kernel_entries += 1
+
+        return valid_kernel_entries >= 1
+
     def _heuristic_kernel_pgd_scan(self) -> None:
         """Scan mapped physical runs (up to 64 MB) for a candidate kernel PML4 root."""
         if self._phys_map is None:
@@ -154,17 +198,14 @@ class X86_64TranslationBackend(TranslationBackend):
                     break
                 scanned += len(buf)
                 for page_off in range(0, len(buf), 0x1000):
-                    for idx in range(256, 512):
-                        entry = struct.unpack_from("<Q", buf, page_off + idx * 8)[0]
-                        if (entry & 0x1) != 0 and (entry & 0x80) == 0:
-                            target_phys = entry & 0x000FFFFFFFFFF000
-                            if target_phys != 0 and self._phys_map.has_phys_addr(target_phys):
-                                self._detected_cr3_phys = pos + page_off
-                                logger.info(
-                                    "Heuristic kernel PGD scan selected 0x%x",
-                                    self._detected_cr3_phys,
-                                )
-                                return
+                    cand_phys = pos + page_off
+                    if cand_phys > 0 and self._is_plausible_kernel_pml4(cand_phys):
+                        self._detected_cr3_phys = cand_phys
+                        logger.info(
+                            "Heuristic kernel PGD scan selected 0x%x",
+                            self._detected_cr3_phys,
+                        )
+                        return
                 pos += len(buf)
 
     def _scan_kaslr_base(self) -> None:
@@ -193,7 +234,9 @@ class X86_64TranslationBackend(TranslationBackend):
                         base = struct.unpack_from("<Q", data, off + 2)[0]
                         if base >= 0xFFFF800000000000:
                             self._kernel_base = base & ~0xFFF
-                            self._detected_cr3_phys = pos + off
+                            self._idt_hint_phys = pos + off
+                            if self._is_plausible_kernel_pml4(pos + off):
+                                self._detected_cr3_phys = pos + off
                             self._kaslr_detected = True
                             logger.info("KASLR: kernel base detected at 0x%x", self._kernel_base)
                             found = True
@@ -643,7 +686,15 @@ class X86_64TranslationBackend(TranslationBackend):
             logger.info("KPTI not detected")
             return
 
-        user_cr3_phys = self._detected_cr3_phys
+        user_cr3_phys = (
+            self._detected_cr3_phys
+            if self._detected_cr3_phys != 0
+            else self._idt_hint_phys
+        )
+        if user_cr3_phys is None:
+            self._kpti_enabled = False
+            logger.info("KPTI not detected")
+            return
         candidate_kernel_cr3 = user_cr3_phys + 0x1000
         if not self._phys_map.has_phys_addr(candidate_kernel_cr3 + 511 * 8):
             self._kpti_enabled = False

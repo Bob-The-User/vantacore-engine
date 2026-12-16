@@ -7,7 +7,10 @@ from unittest.mock import MagicMock
 
 from vantacore_engine.core.backends.flat_image import FlatImageBackend
 from vantacore_engine.extractors.cisco.common.cli_history import CLIHistoryExtractor
-from vantacore_engine.extractors.cisco.common.snmp_config import SNMPConfigExtractor
+from vantacore_engine.extractors.cisco.common.snmp_config import (
+    SNMPConfigExtractor,
+    _extract_token,
+)
 
 
 def test_cli_history_no_patterns(tmp_path: Path) -> None:
@@ -131,3 +134,68 @@ def test_cli_history_filters_contaminated_commands_immutably(tmp_path: Path) -> 
     assert "enable" in cmds
     assert "%s" not in cmds
     assert "<key>" not in cmds
+
+
+def test_snmp_config_standalone_tokens_dedup_and_hop_cap(
+    tmp_path: Path, caplog
+) -> None:
+    """Trap 5 (P4B-03): Cover standalone public/private, _extract_token edges, dedup, and _MAX_HOPS."""
+    from unittest.mock import patch
+
+    caplog.set_level(logging.WARNING)
+    backend = FlatImageBackend()
+
+    # _extract_token boundary checks: empty, non-printable, whitespace termination
+    assert _extract_token(b"\x00abc", 0) is None
+    assert _extract_token(b"\xffabc", 0) is None
+    assert _extract_token(b"comm_str\trest", 0) == "comm_str"
+
+    # Empty & non-printable after snmp-server community prefix are skipped
+    bad_buf = (
+        b"snmp-server community \x00"
+        + b"\x00" * 64
+        + b"snmp-server community \xffbad\x00"
+        + b"\x00" * 64
+    )
+    assert SNMPConfigExtractor().run(backend, io.BytesIO(bad_buf), tmp_path)["snmp_community_strings"] == []
+
+    # Standalone public\x00 and private\x00 in separate 64-byte buckets (redacted vs include_secrets)
+    standalone_buf = (
+        b"\x00" * 64
+        + b"public\x00"
+        + b"\x00" * 64
+        + b"private\x00"
+        + b"\x00" * 64
+    )
+    res_redacted = SNMPConfigExtractor(include_secrets=False).run(
+        backend, io.BytesIO(standalone_buf), tmp_path
+    )
+    assert len(res_redacted["snmp_community_strings"]) == 2
+    assert all(r["redacted"] is True and r["value"] is None for r in res_redacted["snmp_community_strings"])
+
+    res_secrets = SNMPConfigExtractor(include_secrets=True).run(
+        backend, io.BytesIO(standalone_buf), tmp_path
+    )
+    assert len(res_secrets["snmp_community_strings"]) == 2
+    assert all(
+        r["redacted"] is False and r["filtered"] is True and r["value"] is None
+        for r in res_secrets["snmp_community_strings"]
+    )
+
+    # 64-byte bucket deduplication: two hits in same 64-byte bucket collapse to 1 finding
+    same_bucket_buf = b"\x00" * 64 + b"snmp-server community corp1 RO\x00public\x00"
+    res_dedup = SNMPConfigExtractor(include_secrets=True).run(
+        backend, io.BytesIO(same_bucket_buf), tmp_path
+    )
+    assert len(res_dedup["snmp_community_strings"]) == 1
+    assert res_dedup["snmp_community_strings"][0]["value"] == "corp1"
+
+    # _MAX_HOPS truncation branch
+    caplog.clear()
+    large_buf = io.BytesIO(b"\x00" * (3 * 65536))
+    ext_cap = SNMPConfigExtractor()
+    with patch("vantacore_engine.extractors.cisco.common.snmp_config._MAX_HOPS", 2):
+        ext_cap.run(backend, large_buf, tmp_path)
+    assert ext_cap._hop_tracker.truncated is True
+    assert ext_cap._hop_tracker.truncation_offset == 2 * 65536
+    assert "500K hop cap reached" in caplog.text

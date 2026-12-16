@@ -24,14 +24,20 @@ def test_x86_64_pml4_page_walk_and_kaslr(dump_path: Callable[[str], Path]) -> No
         phys_addr = backend._walk_pml4(cr3=0x1000, vaddr=0xFFFF888000005000)
         assert phys_addr == 0x5000
 
-        # read_virtual with unmapped cr3=0 raises PageFaultError
+        # Non-KPTI heuristic discovers real kernel PML4 at 0x1000 (not IDT at 0x8000)
+        assert backend._kpti_enabled is False
+        assert backend._detected_cr3_phys == 0x1000
+        kernel_data = backend.read_virtual("GLOBAL_KERNEL", 0xFFFF888000005000, 8)
+        expected = struct.pack("<Q", 0xDEADBEEFCAFEBABE)
+        assert kernel_data == expected
+
+        # Unmapped virtual address under GLOBAL_KERNEL raises PageFaultError
         with pytest.raises(PageFaultError):
-            backend.read_virtual("GLOBAL_KERNEL", 0xFFFF888000005000, 8)
+            backend.read_virtual("GLOBAL_KERNEL", 0xFFFF888000099000, 8)
 
         # read_virtual with cr3=0x1000 ("0x1000") resolves page and reads payload
         data = backend.read_virtual("0x1000", 0xFFFF888000005000, 8)
         assert len(data) == 8
-        expected = struct.pack("<Q", 0xDEADBEEFCAFEBABE)
         assert data == expected
 
 

@@ -118,3 +118,93 @@ def test_missing_llvm_strings_binary(monkeypatch: pytest.MonkeyPatch) -> None:
         _resolve_llvm_strings_binary()
 
 
+def test_strings_extractor_unbroken_single_line_bomb(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """Trap 2 (P4B-06): 500 KB unbroken single-line stream is capped in O(1) RAM without logging content."""
+    caplog.set_level(logging.WARNING)
+    ext = StringsExtractor(max_preview=10, max_line_chars=1024)
+    backend = FlatImageBackend()
+    dummy_fh = MagicMock()
+    dummy_fh.name = str(tmp_path / "bomb.bin")
+
+    bomb_payload = ("A" * 500_000) + "\nshort_after\n"
+    proc = _make_mock_popen(bomb_payload, returncode=0)
+
+    with patch("subprocess.Popen", return_value=proc):
+        res = ext.run(backend, dummy_fh, tmp_path)
+
+    assert res["strings_total_count"] == 2
+    assert len(res["strings"][0]) == 1024
+    assert res["strings"][0] == "A" * 1024
+    assert res["strings"][1] == "short_after"
+    assert ext._hop_tracker.truncated is True
+
+    artifact_lines = (tmp_path / "strings.txt").read_text(encoding="utf-8").splitlines()
+    assert len(artifact_lines) == 2
+    assert len(artifact_lines[0]) == 1024
+    assert len(artifact_lines[1]) == 11
+    assert "truncated 1 overlong line(s)" in caplog.text
+    assert "AAAA" not in caplog.text
+
+
+def test_strings_extractor_chunk_boundary_crlf_and_bare_cr(tmp_path: Path) -> None:
+    """Trap 3 (P4B-06): Cross-chunk CRLF preserves full line while bare CR + trailing char caps cleanly."""
+    class _ChunkStdout:
+        def __init__(self, chunks: list[str]) -> None:
+            self._chunks = list(chunks)
+
+        def read(self, size: int = -1) -> str:
+            if not self._chunks:
+                return ""
+            return self._chunks.pop(0)
+
+        def close(self) -> None:
+            pass
+
+    backend = FlatImageBackend()
+    dummy_fh = MagicMock()
+    dummy_fh.name = str(tmp_path / "crlf.bin")
+
+    # (a) Split \r\n across chunk boundary at exact max_line_chars
+    proc_a = MagicMock()
+    proc_a.stdout = _ChunkStdout(["B" * 16 + "\r", "\nnext_line"])
+    proc_a.stderr = io.StringIO("")
+    proc_a.wait.return_value = 0
+
+    ext_a = StringsExtractor(max_preview=10, max_line_chars=16)
+    with patch("subprocess.Popen", return_value=proc_a):
+        res_a = ext_a.run(backend, dummy_fh, tmp_path / "case_a")
+
+    assert res_a["strings"] == ["B" * 16, "next_line"]
+    assert res_a["strings_total_count"] == 2
+    assert ext_a._hop_tracker.truncated is False
+
+    # (b) Bare \r followed by "X\n" across chunk boundary exceeds 16-char cap
+    proc_b = MagicMock()
+    proc_b.stdout = _ChunkStdout(["B" * 16 + "\r", "X\n"])
+    proc_b.stderr = io.StringIO("")
+    proc_b.wait.return_value = 0
+
+    ext_b = StringsExtractor(max_preview=10, max_line_chars=16)
+    with patch("subprocess.Popen", return_value=proc_b):
+        res_b = ext_b.run(backend, dummy_fh, tmp_path / "case_b")
+
+    assert res_b["strings"] == ["B" * 16]
+    assert ext_b._hop_tracker.truncated is True
+
+    # (c) Unterminated overlong EOF tail emits capped line cleanly
+    proc_c = MagicMock()
+    proc_c.stdout = _ChunkStdout(["C" * 10, "C" * 20])
+    proc_c.stderr = io.StringIO("")
+    proc_c.wait.return_value = 0
+
+    ext_c = StringsExtractor(max_preview=10, max_line_chars=16)
+    with patch("subprocess.Popen", return_value=proc_c):
+        res_c = ext_c.run(backend, dummy_fh, tmp_path / "case_c")
+
+    assert res_c["strings"] == ["C" * 16]
+    assert res_c["strings_total_count"] == 1
+    assert ext_c._hop_tracker.truncated is True
+
+
